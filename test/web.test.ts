@@ -224,7 +224,7 @@ test('pausing takes effect in the middle of a check', async () => {
 test('undo for read, unsubscribe and finished items says honestly what is possible', async () => {
   for (const [action, message] of [['read', /still in your GitHub inbox/], ['unsubscribe', /subscribed again/], ['done', /does not let apps move it back/]] as const) {
     const s = await ready([{ kind: 'focus', action }], { wait: 0 });
-    const t = s.gh.add(thread({ type: 'Release' }));
+    const t = s.gh.add(thread(), { user: human() });
     await checkUser(s.env, 1);
     const id = (await s.call('GET', '/api/events')).events[0].id;
     const answer = await s.call('POST', `/api/events/${id}/undo`, {});
@@ -309,7 +309,7 @@ test('expired GitHub login: clear message, no more checks, fixed by signing in',
 
 test('rate limit: waits until GitHub\'s time, and a half-finished item is completed later', async () => {
   const s = await ready([{ kind: 'focus', action: 'unsubscribe' }]);
-  const t = s.gh.add(thread({ type: 'Release' }));
+  const t = s.gh.add(thread(), { user: human() });
   const reset = NOW.getTime() + 45 * MINUTE;
   s.gh.intercept = (method) => method === 'PATCH'
     ? new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset / 1000) } }) : undefined;

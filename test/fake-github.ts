@@ -98,7 +98,8 @@ export class FakeGitHub {
       const found = this.threads.get(match[1]!);
       if (!found) return json({ message: 'Not Found' }, 404);
       if (match[2]) {
-        if (method === 'DELETE') { this.unsubscribed.add(found.id); return new Response(null, { status: 204, headers }); }
+        // GitHub answers 204 for releases too, but nothing happens.
+        if (method === 'DELETE') { if (found.subject.type !== 'Release') this.unsubscribed.add(found.id); return new Response(null, { status: 204, headers }); }
         if (method === 'PUT') { this.unsubscribed.delete(found.id); return json({ subscribed: true, ignored: false }); }
       }
       if (method === 'GET') return json(found);

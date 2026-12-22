@@ -140,6 +140,13 @@ test('private threads we cannot check are never marked done or unsubscribed', as
   }
 });
 
+test('releases cannot be unsubscribed, so they are marked read and the reason says so', async () => {
+  const gh = new FakeGitHub();
+  const v = await verdict(gh, gh.add(thread({ type: 'Release' })), [{ kind: 'repos', repos: ['acme'], action: 'unsubscribe' }]);
+  assert.equal(v.action, 'read');
+  assert.match(v.why, /cannot be unsubscribed/);
+});
+
 test('team mentions: private pull requests we cannot check are only marked read', async () => {
   const gh = new FakeGitHub();
   const t = gh.add(thread({ reason: 'team_mention', private: true }));

@@ -7496,6 +7496,9 @@ async function decide(thread, rules, lookup, options = {}) {
       };
     }
   }
+  if (best.action === "unsubscribe" && (thread.subject.type === "Release" || thread.subject.type === "CheckSuite")) {
+    return { action: "read", ruleId: best.id, why: `${describeRule(best)}. This kind cannot be unsubscribed, so it was only marked read`, careful };
+  }
   return { action: best.action, ruleId: best.id, why: describeRule(best), careful };
 }
 
@@ -7555,6 +7558,9 @@ function checkRule(input, index = 0) {
   }
   if (rule.kind === "drafts" && action === "unsubscribe") {
     throw new RuleError(`${where}: drafts cannot be unsubscribed, because you would miss the moment they are ready for review. Use "read" or "done".`);
+  }
+  if (rule.kind === "prereleases" && action === "unsubscribe") {
+    throw new RuleError(`${where}: GitHub does not let anyone unsubscribe from single releases. Use "read" or "done".`);
   }
   return rule;
 }

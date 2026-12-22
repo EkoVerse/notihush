@@ -158,5 +158,9 @@ export async function decide(
       };
     }
   }
+  // GitHub accepts "unsubscribe" for these but ignores it: every release or run is its own thread.
+  if (best.action === 'unsubscribe' && (thread.subject.type === 'Release' || thread.subject.type === 'CheckSuite')) {
+    return { action: 'read', ruleId: best.id, why: `${describeRule(best)}. This kind cannot be unsubscribed, so it was only marked read`, careful };
+  }
   return { action: best.action, ruleId: best.id, why: describeRule(best), careful };
 }

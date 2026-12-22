@@ -98,7 +98,7 @@ function ruleRow(rule: Rule, rules: Rule[], team: boolean): HTMLElement {
   const locked = !team && rule.action !== 'keep' && !me.plan.kinds.includes(rule.kind);
   const label = rule.action === 'keep' ? 'Always keep' : KINDS[rule.kind].label;
   const change = (patch: Partial<Rule>) => saveRules(rules.map((r) => (r.id === rule.id ? { ...r, ...patch } : r)), team);
-  const actions = (Object.keys(ACTIONS) as RuleAction[]).filter((a) => a !== 'keep' && !(rule.kind === 'drafts' && a === 'unsubscribe'));
+  const actions = (Object.keys(ACTIONS) as RuleAction[]).filter((a) => a !== 'keep' && !((rule.kind === 'drafts' || rule.kind === 'prereleases') && a === 'unsubscribe'));
   return h('div', { className: 'rule' }, h('div', { className: 'row' },
     h('label', { className: 'switch' },
       h('input', { type: 'checkbox', checked: rule.enabled && !locked, disabled: locked, onchange: (e: Event) => change({ enabled: (e.target as HTMLInputElement).checked }) }),

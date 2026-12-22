@@ -57,6 +57,7 @@ test('mistakes in a settings file are explained', () => {
     [[{ kind: 'older_than' }], /whole number/],
     [[{ kind: 'older_than', days: -1 }], /whole number/],
     [[{ kind: 'drafts', action: 'unsubscribe' }], /ready for review/],
+    [[{ kind: 'prereleases', action: 'unsubscribe' }], /single releases/],
     [[{ kind: 'focus', include: ['everything'] }], /only accepts/],
     [[{ id: 'a', kind: 'bots' }, { id: 'a', kind: 'drafts' }], /share the id/],
     [Array(101).fill('mute all bots'), /100 rules/],

@@ -102,7 +102,7 @@ section > .wrap { display: grid; gap: 1.5rem; }
 .facts > div { display: grid; gap: 0.35rem; align-content: start; border-top: 2px solid var(--teal); padding-top: 0.9rem; }
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.35rem; display: grid; gap: 0.9rem; align-content: start; }
-.panel ul { margin: 0; padding-left: 1.1rem; }
+.panel ul:not(.note-list) { margin: 0; padding-left: 1.1rem; }
 .price { font: 700 1.9rem/1 'Bricolage', system-ui, sans-serif; }
 pre { margin: 0; padding: 1rem 1.15rem; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
@@ -117,6 +117,8 @@ details p { padding-top: 0.5rem; color: var(--soft); }
 
 /* Dashboard */
 .app { display: grid; gap: 1.25rem; padding-block: 1rem 4rem; }
+.app h1 { font-size: 1.6rem; }
+.app h2 { font-size: 1.3rem; }
 .app .panel > .row { justify-content: space-between; }
 .stats { display: flex; flex-wrap: wrap; gap: 0.5rem 2.5rem; }
 .stats strong { display: block; font: 700 1.9rem/1.1 'Bricolage', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
