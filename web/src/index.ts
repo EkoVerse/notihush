@@ -223,7 +223,7 @@ async function paymentMessage(request: Request, env: Env): Promise<Response> {
   if (!change || !Object.hasOwn(PLANS, change.plan)) throw new HttpError(400, 'This message could not be verified.');
   await env.DB.batch([
     env.DB.prepare('UPDATE users SET plan = ? WHERE id = ?').bind(change.plan, change.userId),
-    ...restart(env, 'id = ?1 OR id IN (SELECT m.user_id FROM team_members m JOIN teams t ON t.id = m.team_id WHERE t.owner_id = ?1)', change.userId),
+    ...restart(env, 'id = ? OR id IN (SELECT m.user_id FROM team_members m JOIN teams t ON t.id = m.team_id WHERE t.owner_id = ?)', change.userId, change.userId),
   ]);
   return json({ ok: true });
 }
