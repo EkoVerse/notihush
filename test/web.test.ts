@@ -392,11 +392,14 @@ test('team: owner shares rules by invite, members get them, leaving stops them',
   assert.equal((await mate.call('POST', '/api/team/join', { code })).status, 409);
   assert.equal((await mate.call('PUT', '/api/team/rules', { rules: [] })).status, 403);
   await mate.call('PUT', '/api/settings', { apply: true });
+  assert.equal((await mate.call('GET', '/api/me')).plan.checkMinutes, 5, 'members get the Team limits');
+  assert.equal((await mate.call('PUT', '/api/rules', { rules: ['mute team mentions'] })).status, 200);
   s.gh.add(thread({ type: 'Release' }));
   await checkUser(s.env, 2);
   assert.equal((await mate.call('GET', '/api/me')).counts.muted, 1);
 
   await mate.call('POST', '/api/team/leave', {});
+  assert.equal((await mate.call('GET', '/api/me')).plan.id, 'free');
   const again = s.gh.add(thread({ type: 'Release' }));
   await checkUser(s.env, 2);
   assert.equal(s.gh.threads.get(again.id)!.unread, true);

@@ -5,7 +5,7 @@ import { decide } from '../../src/core/rules.ts';
 import type { MuteAction, Rule, Thread } from '../../src/core/types.ts';
 import { freshToken, seal } from './auth.ts';
 import { nowMs, web, type Env, type UserRow } from './env.ts';
-import { activeRules, planOf } from './plans.ts';
+import { PLANS, activeRules, planOf, type Plan } from './plans.ts';
 
 /** Cloudflare's free plan allows 50 outside requests per run. We stop earlier and continue next time. */
 const MAX_REQUESTS = 44;
@@ -28,15 +28,15 @@ export async function clientFor(env: Env, user: UserRow): Promise<GitHubClient> 
   });
 }
 
-/** The user's own rules, plus the rules shared by their team while its owner has the Team plan. */
-export async function rulesFor(env: Env, user: UserRow): Promise<Rule[]> {
-  const own = activeRules(planOf(user.plan), checkRules(JSON.parse(user.rules)));
+/** The user's plan and team rules. Everyone in an active team gets the Team limits. */
+export async function planFor(env: Env, user: UserRow): Promise<{ plan: Plan; teamRules: Rule[] }> {
   const team = await env.DB.prepare(
     `SELECT t.rules FROM team_members m JOIN teams t ON t.id = m.team_id JOIN users o ON o.id = t.owner_id
      WHERE m.user_id = ? AND o.plan = 'team'`,
   ).bind(user.id).first<{ rules: string }>();
-  const shared = team ? checkRules(JSON.parse(team.rules)).filter((r) => r.enabled) : [];
-  return [...own, ...shared.map((r) => ({ ...r, id: `team:${r.id}` }))];
+  if (!team) return { plan: planOf(user.plan), teamRules: [] };
+  const shared = checkRules(JSON.parse(team.rules)).filter((r) => r.enabled);
+  return { plan: PLANS.team, teamRules: shared.map((r) => ({ ...r, id: `team:${r.id}` })) };
 }
 
 export function threadLink(thread: Thread): string {
@@ -153,7 +153,7 @@ async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: R
 export async function checkUser(env: Env, userId: number): Promise<'done' | 'busy' | 'more'> {
   const user = await lockUser(env, userId);
   if (!user) return 'busy';
-  const plan = planOf(user.plan);
+  const { plan, teamRules } = await planFor(env, user);
   let next = nowMs(env) + plan.checkMinutes * 60_000;
   let problem: string | null = null;
   let text: string | null = null;
@@ -161,7 +161,7 @@ export async function checkUser(env: Env, userId: number): Promise<'done' | 'bus
   try {
     const client = await clientFor(env, user);
     if (user.apply) await finishWaiting(env, client, user);
-    const rules = await rulesFor(env, user);
+    const rules = [...activeRules(plan, checkRules(JSON.parse(user.rules))), ...teamRules];
     if (rules.some((r) => r.action !== 'keep')) await sortInbox(env, client, user, rules);
     more = user.resume_before !== null;
     if (user.apply) await watchDrafts(env, client, user);

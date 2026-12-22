@@ -37,7 +37,9 @@ const rules: (Rule & { label: string })[] = [
   { id: 'focus', kind: 'focus', action: 'read', enabled: false, label: 'Focus mode' },
 ];
 
+let latest = 0;
 async function draw() {
+  const turn = ++latest;
   let left = 0;
   const rows = await Promise.all(inbox.map(async ({ thread, details, actors }) => {
     const verdict = await decide(thread, rules, {
@@ -52,6 +54,7 @@ async function draw() {
       h('span', { className: `tag ${quiet ? 'muted' : safe ? 'kept' : ''}` }, quiet ? 'Muted' : safe ? 'Always kept' : 'Unread'),
       h('span', { className: 'meta' }, `${thread.repository.full_name} - ${quiet || safe ? verdict.why : `from ${actors[0]!.login}`}`));
   }));
+  if (turn !== latest) return; // A newer click is already being drawn.
   $('demo-list').replaceChildren(...rows);
   $('demo-left').textContent = String(left);
   $('demo-text').textContent = `unread of ${inbox.length} in this sample inbox`;

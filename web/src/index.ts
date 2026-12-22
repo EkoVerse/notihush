@@ -2,10 +2,10 @@ import { RuleError, checkRules, parseSentence } from '../../src/core/config.ts';
 import { GitHubError } from '../../src/core/github.ts';
 import { describeRule } from '../../src/core/rules.ts';
 import { currentUser, finishLogin, logout, revokeAccess, startLogin, unseal } from './auth.ts';
-import { checkUser, clientFor, lockUser, queueDueChecks, unlockUser } from './check.ts';
+import { checkUser, clientFor, lockUser, planFor, queueDueChecks, unlockUser } from './check.ts';
 import { randomText, sha256 } from './crypto.ts';
 import { nowMs, type Env, type UserRow } from './env.ts';
-import { PLANS, checkPlan, planOf } from './plans.ts';
+import { PLANS, checkPlan } from './plans.ts';
 
 class HttpError extends Error {
   status: number;
@@ -36,7 +36,7 @@ const restart = (env: Env, where: string, ...values: unknown[]) => [
 ];
 
 async function overview(env: Env, user: UserRow) {
-  const plan = planOf(user.plan);
+  const { plan } = await planFor(env, user);
   const counts = await env.DB.prepare(
     `SELECT COUNT(CASE WHEN status = 'muted' THEN 1 END) AS muted, COUNT(CASE WHEN status = 'waiting' THEN 1 END) AS waiting,
        COUNT(CASE WHEN status = 'preview' THEN 1 END) AS preview,
@@ -157,7 +157,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   }
   if (method === 'PUT' && path === '/api/rules') {
     const rules = checkRules(body.rules);
-    checkPlan(planOf(user.plan), rules);
+    checkPlan((await planFor(env, user)).plan, rules);
     await env.DB.batch([env.DB.prepare('UPDATE users SET rules = ? WHERE id = ?').bind(JSON.stringify(rules), user.id), ...restart(env, 'id = ?', user.id)]);
     await env.CHECKS.send({ userId: user.id });
     return json({ message: 'Saved.' });
