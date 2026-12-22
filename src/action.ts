@@ -41,7 +41,7 @@ export async function main({ env, out, fetch, client: clientOptions }: ActionDep
       }
       lines.push('\nWant one left alone? Add its thread number to `keep_threads` in your settings file.');
     }
-    if (result.truncated) lines.push('\nYour inbox is very large, so this run covered only part of it. The next run continues.');
+    if (result.truncated) lines.push('\nYour inbox is very large, so this run covered only the newest part of it.');
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`, 'utf8');
     if (result.stopped) {
       const level = result.stopped.kind === 'rate_limit' ? 'warning' : 'error';

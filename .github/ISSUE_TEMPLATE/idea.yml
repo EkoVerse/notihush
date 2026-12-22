@@ -1,0 +1,16 @@
+name: Idea
+description: Suggest a rule or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Which notifications bother you?
+      description: Describe the problem first, then your idea if you have one
+    validations:
+      required: true
+  - type: input
+    id: sentence
+    attributes:
+      label: How would you write the rule?
+      placeholder: mute all bots in acme/website

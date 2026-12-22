@@ -2,7 +2,7 @@ import type { Rule, RuleAction, RuleKind } from '../../src/core/types.ts';
 import { $, h } from './dom.ts';
 
 interface Me {
-  login: string; apply: boolean; waitMinutes: number; rules: Rule[]; interest: string | null; checking: boolean;
+  login: string; apply: boolean; waitMinutes: number; rules: Rule[]; interest: string | null; checking: boolean; paymentsOpen: boolean;
   plan: { id: string; name: string; kinds: RuleKind[]; maxRules: number; checkMinutes: number; historyDays: number };
   problem: { kind: string; text: string } | null; lastCheckAt: number | null; nextCheckAt: number;
   counts: { muted: number; waiting: number; preview: number; week: number };
@@ -225,7 +225,9 @@ function draw() {
     } }, 'Delete my account')));
   const plan = h('section', { className: 'panel' }, h('h2', {}, `${me.plan.name} plan`),
     h('p', {}, `${me.plan.maxRules} muting rules, checks every ${me.plan.checkMinutes} minutes, ${me.plan.historyDays} days of history.`),
-    me.plan.id === 'free' && (me.interest ? h('p', { className: 'soft' }, `You asked about ${me.interest === 'pro' ? 'Pro' : 'Team'}. It is not open yet.`)
+    me.plan.id === 'free' && (me.paymentsOpen ? h('div', { className: 'field' }, ...(['pro', 'team'] as const).map((p) => h('button', { className: 'button tight', onclick: async () => {
+      try { location.href = (await call('POST', '/api/upgrade', { plan: p })).link; } catch (e) { toast((e as Error).message); }
+    } }, `Upgrade to ${p === 'pro' ? 'Pro' : 'Team'}`))) : me.interest ? h('p', { className: 'soft' }, `You asked about ${me.interest === 'pro' ? 'Pro' : 'Team'}. It is not open yet.`)
       : h('div', { className: 'field' }, ...(['pro', 'team'] as const).map((p) => h('button', { className: 'button tight', onclick: () => act(() => call('POST', '/api/interest', { plan: p })) }, `I want ${p === 'pro' ? 'Pro' : 'Team'}`)))));
   $('app').replaceChildren(...[banner, status, drafts, rulesPanel('Your rules', me.rules, false), activity,
     teamPanel(), me.team?.owner && me.team.active && rulesPanel('Team rules', me.team.rules, true), settings, plan].filter((x): x is HTMLElement => !!x));

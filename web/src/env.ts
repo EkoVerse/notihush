@@ -1,3 +1,5 @@
+import type { PaymentProvider } from './billing.ts';
+
 /** The small part of Cloudflare's database and queue that we use. */
 export interface Statement {
   bind(...values: unknown[]): Statement;
@@ -19,6 +21,8 @@ export interface Env {
   /** Secrets: stored in Cloudflare, never in the code. */
   GITHUB_CLIENT_SECRET: string;
   TOKEN_KEY: string;
+  /** Not set: payments are off. See billing.ts. */
+  payments?: PaymentProvider;
   /** Tests only: replaces the network. */
   fetch?: typeof fetch;
   now?: () => number;

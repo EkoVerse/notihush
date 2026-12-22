@@ -405,6 +405,35 @@ test('team: owner shares rules by invite, members get them, leaving stops them',
   assert.equal(s.gh.threads.get(again.id)!.unread, true);
 });
 
+test('payments are off: no checkout, no payment messages, nobody can change their own plan', async () => {
+  const s = site();
+  const { call } = await s.signIn();
+  assert.equal((await call('GET', '/api/me')).paymentsOpen, false);
+  assert.match((await call('POST', '/api/upgrade', { plan: 'pro' })).error, /not open yet/);
+  assert.equal((await s.visit('/hooks/payments', { method: 'POST', body: '{"userId":1,"plan":"pro"}' })).status, 404);
+  await call('PUT', '/api/settings', { plan: 'pro' });
+  assert.equal(s.row().plan, 'free');
+});
+
+test('payments can be connected later: only verified messages change a plan', async () => {
+  const s = site();
+  const env: Env = s.env;
+  env.payments = {
+    checkoutUrl: async (user, plan) => `https://pay.test/${user.id}/${plan}`,
+    readMessage: async (request) => (request.headers.get('signature') === 'good' ? await request.json() as any : null),
+  };
+  const { call } = await s.signIn();
+  assert.equal((await call('POST', '/api/upgrade', { plan: 'pro' })).link, 'https://pay.test/1/pro');
+  const send = (signature: string, plan: string) => s.visit('/hooks/payments', { method: 'POST', headers: { signature }, body: JSON.stringify({ userId: 1, plan }) });
+  assert.equal((await send('bad', 'pro')).status, 400);
+  assert.equal(s.row().plan, 'free');
+  assert.equal((await send('good', 'pro')).status, 200);
+  assert.equal(s.row().plan, 'pro');
+  assert.equal((await send('good', 'gold')).status, 400);
+  assert.equal((await send('good', 'free')).status, 200);
+  assert.equal(s.row().plan, 'free');
+});
+
 test('deleting the account removes everything and cancels GitHub access', async () => {
   const s = await ready(['focus mode']);
   s.gh.add(thread({ type: 'Release' }));

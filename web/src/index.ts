@@ -2,6 +2,7 @@ import { RuleError, checkRules, parseSentence } from '../../src/core/config.ts';
 import { GitHubError } from '../../src/core/github.ts';
 import { describeRule } from '../../src/core/rules.ts';
 import { currentUser, finishLogin, logout, revokeAccess, startLogin, unseal } from './auth.ts';
+import { providerFor, startCheckout } from './billing.ts';
 import { checkUser, clientFor, lockUser, planFor, queueDueChecks, unlockUser } from './check.ts';
 import { randomText, sha256 } from './crypto.ts';
 import { nowMs, type Env, type UserRow } from './env.ts';
@@ -47,7 +48,7 @@ async function overview(env: Env, user: UserRow) {
      FROM team_members m JOIN teams t ON t.id = m.team_id JOIN users o ON o.id = t.owner_id WHERE m.user_id = ?`,
   ).bind(user.id).first();
   return {
-    login: user.login, plan, interest: user.interest, apply: user.apply === 1, waitMinutes: user.wait_minutes,
+    login: user.login, plan, interest: user.interest, paymentsOpen: providerFor(env) !== null, apply: user.apply === 1, waitMinutes: user.wait_minutes,
     rules: JSON.parse(user.rules), problem: user.problem ? { kind: user.problem, text: user.problem_text } : null,
     lastCheckAt: user.last_check_at, nextCheckAt: user.next_check_at, checking: user.locked_until > nowMs(env), counts,
     team: team && { name: team.name, owner: team.owner_id === user.id, active: team.owner_plan === 'team', members: team.members, rules: JSON.parse(team.rules) },
@@ -188,6 +189,12 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     await env.DB.prepare('UPDATE users SET interest = ? WHERE id = ?').bind(body.plan, user.id).run();
     return json({ message: 'Thanks! Paid plans are not open yet. We have noted your interest.' });
   }
+  if (method === 'POST' && path === '/api/upgrade') {
+    if (body.plan !== 'pro' && body.plan !== 'team') throw new HttpError(400, 'Choose Pro or Team.');
+    const link = await startCheckout(env, user, body.plan);
+    if (!link) throw new HttpError(409, 'Paid plans are not open yet.');
+    return json({ link });
+  }
   if (path === '/api/team' || path.startsWith('/api/team/')) return json(await teamAction(env, user, method, path, body));
   if (method === 'POST' && path === '/api/logout') return json({ message: 'Signed out.' }, 200, { 'Set-Cookie': await logout(request, env) });
   if (method === 'DELETE' && path === '/api/account') {
@@ -208,12 +215,26 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   throw new HttpError(404, 'Not found.');
 }
 
+/** Messages from the payment provider. Closed while payments are off. */
+async function paymentMessage(request: Request, env: Env): Promise<Response> {
+  const provider = providerFor(env);
+  if (!provider) throw new HttpError(404, 'Not found.');
+  const change = await provider.readMessage(request);
+  if (!change || !Object.hasOwn(PLANS, change.plan)) throw new HttpError(400, 'This message could not be verified.');
+  await env.DB.batch([
+    env.DB.prepare('UPDATE users SET plan = ? WHERE id = ?').bind(change.plan, change.userId),
+    ...restart(env, 'id = ?1 OR id IN (SELECT m.user_id FROM team_members m JOIN teams t ON t.id = m.team_id WHERE t.owner_id = ?1)', change.userId),
+  ]);
+  return json({ ok: true });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
     try {
       if (path === '/auth/login' && request.method === 'GET') return await startLogin(env);
       if (path === '/auth/callback' && request.method === 'GET') return await finishLogin(request, env);
+      if (path === '/hooks/payments' && request.method === 'POST') return await paymentMessage(request, env);
       if (path.startsWith('/api/')) return await api(request, env, path);
       return await env.ASSETS.fetch(request);
     } catch (error) {
