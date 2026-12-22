@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+web/public/app/*.js
+web/public/*.js
+*.log

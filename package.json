@@ -1,0 +1,23 @@
+{
+  "name": "notihush",
+  "version": "1.0.0",
+  "description": "Quiet your GitHub notifications with simple rules. Mentions and review requests stay safe.",
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "author": "Aman Choudhary (Ekoverse)",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2"
+  }
+}

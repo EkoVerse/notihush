@@ -1,0 +1,19 @@
+name: NotiHush
+description: Quiet your GitHub notifications with simple rules. Mentions and review requests stay safe.
+author: Aman Choudhary (Ekoverse)
+branding:
+  icon: bell-off
+  color: purple
+inputs:
+  token:
+    description: A classic personal access token with only the "notifications" permission.
+    required: true
+  config:
+    description: Path to your settings file.
+    default: notihush.yml
+  details:
+    description: Set to "true" to list titles in the run summary. Use only in a private repository.
+    default: 'false'
+runs:
+  using: node24
+  main: dist/action.mjs
