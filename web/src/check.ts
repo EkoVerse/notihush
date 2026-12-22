@@ -84,16 +84,26 @@ async function watchDrafts(env: Env, client: GitHubClient, user: UserRow): Promi
 }
 
 async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: Rule[]): Promise<void> {
+  // Age rules can start to match while nothing changes on GitHub, so they always need the full list.
+  const ageRules = rules.filter((r) => r.kind === 'older_than');
   const inbox = await client.list({
-    maxPages: MAX_PAGES, before: user.resume_before, ifModifiedSince: user.resume_before ? null : user.last_modified,
+    maxPages: MAX_PAGES, before: user.resume_before, ifModifiedSince: user.resume_before || ageRules.length ? null : user.last_modified,
   });
   if (inbox.notModified) return;
-  const seen = new Map((await env.DB.prepare('SELECT thread_id, thread_updated_at FROM seen_threads WHERE user_id = ?').bind(user.id).all())
-    .results.map((r) => [r.thread_id, r.thread_updated_at]));
+  const seen = new Map((await env.DB.prepare('SELECT thread_id, thread_updated_at, seen_at FROM seen_threads WHERE user_id = ?').bind(user.id).all())
+    .results.map((r) => [r.thread_id as string, r]));
   const kept = new Set((await env.DB.prepare('SELECT thread_id FROM kept_threads WHERE user_id = ?').bind(user.id).all()).results.map((r) => r.thread_id as string));
   const now = nowMs(env);
   for (const thread of inbox.threads) {
-    if (seen.get(thread.id) === thread.updated_at) continue;
+    const last = seen.get(thread.id);
+    if (last?.thread_updated_at === thread.updated_at) {
+      const changed = Date.parse(thread.updated_at);
+      const becameOld = ageRules.some((r) => {
+        const limit = changed + (r.days ?? Infinity) * 86_400_000;
+        return last.seen_at <= limit && now > limit;
+      });
+      if (!becameOld) continue;
+    }
     const verdict = await decide(thread, rules, client.lookup(thread, user.login), { now: new Date(now), keepThreads: kept });
     const statements = [
       env.DB.prepare(
@@ -112,7 +122,7 @@ async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: R
         `INSERT INTO events (user_id, thread_id, thread_updated_at, reason, title, repo, link, action, why, status, due_at, draft_url, draft_checked_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (user_id, thread_id, thread_updated_at) DO UPDATE SET action = excluded.action, why = excluded.why, status = excluded.status,
-           due_at = excluded.due_at, draft_url = excluded.draft_url, reason = excluded.reason WHERE events.status IN ('cancelled', 'preview')`,
+           due_at = excluded.due_at, draft_url = excluded.draft_url, reason = excluded.reason WHERE events.status IN ('cancelled', 'preview', 'waiting')`,
       ).bind(
         user.id, thread.id, thread.updated_at, thread.reason, await seal(env, user.id, thread.subject.title.slice(0, 300)), thread.repository.full_name,
         threadLink(thread), verdict.action, verdict.why, status, status === 'waiting' ? now + user.wait_minutes * 60_000 : null,

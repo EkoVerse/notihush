@@ -285,6 +285,18 @@ test('quiet inbox: the next check costs a single request', async () => {
   assert.equal(s.gh.log.length, 1);
 });
 
+test('age rule: a notification that becomes old later is muted then, without any new activity', async () => {
+  const s = await ready([{ kind: 'older_than', days: 30, action: 'read' }]);
+  const t = s.gh.add(thread({ type: 'Release', updated_at: daysAgo(29) }));
+  await checkUser(s.env, 1);
+  await checkUser(s.env, 1);
+  assert.equal(s.gh.threads.get(t.id)!.unread, true);
+  s.clock.now += 2 * 86_400_000;
+  await checkUser(s.env, 1);
+  assert.equal(s.gh.threads.get(t.id)!.unread, false);
+  assert.equal((await s.call('GET', '/api/events')).events.length, 1);
+});
+
 test('two checks at once: only one runs', async () => {
   const s = await ready(['mute all bots']);
   const results = await Promise.all([checkUser(s.env, 1), checkUser(s.env, 1)]);
