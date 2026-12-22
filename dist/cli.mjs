@@ -7677,6 +7677,7 @@ var GitHubClient = class {
   now;
   writeDelayMs;
   maxWaitMs;
+  maxRequests;
   lastWrite = 0;
   scopes = null;
   requests = 0;
@@ -7688,6 +7689,7 @@ var GitHubClient = class {
     this.now = options.now ?? (() => /* @__PURE__ */ new Date());
     this.writeDelayMs = options.writeDelayMs ?? 1e3;
     this.maxWaitMs = options.maxWaitMs ?? 6e4;
+    this.maxRequests = options.maxRequests ?? Infinity;
   }
   /** Sends one request, waiting politely when GitHub asks us to slow down. */
   async send(method, path, init = {}) {
@@ -7701,6 +7703,7 @@ var GitHubClient = class {
       this.lastWrite = Date.now();
     }
     for (let attempt = 0; ; attempt++) {
+      if (this.requests >= this.maxRequests) throw new GitHubError("budget", "There is more to do. We will continue in a moment.");
       let res;
       try {
         this.requests++;
@@ -7780,20 +7783,21 @@ var GitHubClient = class {
     let lastModified = null;
     let pollSeconds = 60;
     for (let page = 1; page <= maxPages; page++) {
-      const query = `per_page=${PAGE_SIZE}&page=${page}${options.includeRead ? "&all=true&is_done=false" : ""}`;
+      const query = `per_page=${PAGE_SIZE}&page=${page}${options.includeRead ? "&all=true&is_done=false" : ""}${options.before ? `&before=${encodeURIComponent(options.before)}` : ""}`;
+      const fromTop = !options.before;
       const headers = page === 1 && options.ifModifiedSince ? { "If-Modified-Since": options.ifModifiedSince } : void 0;
       const res = await this.send("GET", `/notifications?${query}`, { headers });
       if (page === 1) {
         pollSeconds = Number(res.headers.get("x-poll-interval")) || 60;
         lastModified = res.headers.get("last-modified") ?? options.ifModifiedSince ?? null;
-        if (res.status === 304) return { notModified: true, threads: [], lastModified, pollSeconds, truncated: false };
+        if (res.status === 304) return { notModified: true, threads: [], lastModified, pollSeconds, truncated: false, fromTop };
       }
       if (!res.ok) throw this.fail(res);
       const batch = await res.json();
       for (const t of batch) byId.set(t.id, t);
-      if (batch.length < PAGE_SIZE) return { notModified: false, threads: [...byId.values()], lastModified, pollSeconds, truncated: false };
+      if (batch.length < PAGE_SIZE) return { notModified: false, threads: [...byId.values()], lastModified, pollSeconds, truncated: false, fromTop };
     }
-    return { notModified: false, threads: [...byId.values()], lastModified, pollSeconds, truncated: true };
+    return { notModified: false, threads: [...byId.values()], lastModified, pollSeconds, truncated: true, fromTop: !options.before };
   }
   async getThread(id) {
     const res = await this.send("GET", `/notifications/threads/${encodeURIComponent(id)}`);

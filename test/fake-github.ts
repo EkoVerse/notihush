@@ -88,7 +88,9 @@ export class FakeGitHub {
       const page = Number(url.searchParams.get('page'));
       // Seen on the real GitHub: "all" also lists finished threads unless is_done=false is sent.
       const hideDone = !all || url.searchParams.get('is_done') === 'false';
-      const inbox = [...this.threads.values()].filter((t) => !(hideDone && this.done.has(t.id)) && (all || t.unread));
+      const inbox = [...this.threads.values()].filter((t) => !(hideDone && this.done.has(t.id)) && (all || t.unread))
+        .filter((t) => !url.searchParams.has('before') || Date.parse(t.updated_at) < Date.parse(url.searchParams.get('before')!))
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || Number(a.id) - Number(b.id));
       return json(inbox.slice((page - 1) * size, page * size));
     }
     const match = /^\/notifications\/threads\/(\w+)(\/subscription)?$/.exec(url.pathname);
