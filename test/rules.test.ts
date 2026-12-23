@@ -319,6 +319,11 @@ test('team reviews: mutes a request to a team, keeps a request to you', async ()
   const rule = { kind: 'team_reviews', action: 'done' };
   const ask = (timeline: unknown[], facts = {}, over = {}) => gh.add(thread({ reason: 'review_requested', ...over }), { user: human(), ...facts }, { timeline });
   assert.equal(await action(gh, ask([team]), rule), 'done');
+  // Seen on the real GitHub: without access to the organization's teams, the request names nobody.
+  const hidden = { event: 'review_requested', review_requester: human() };
+  assert.equal(await action(gh, ask([hidden]), rule), 'done', 'team name hidden');
+  assert.equal(await action(gh, ask([hidden, mine]), rule), 'keep', 'team name hidden, and you');
+  assert.equal(await action(gh, ask([{ event: 'review_requested', requested_reviewer: human('priya') }]), rule), 'keep', 'only somebody else was asked');
   assert.equal(await action(gh, ask([mine], { requested_reviewers: [human('aman')] }), rule), 'keep', 'only you');
   assert.equal(await action(gh, ask([team, mine], { requested_reviewers: [human('aman')] }), rule), 'keep', 'team and you');
   assert.equal(await action(gh, ask([team, mine]), rule), 'keep', 'you were asked earlier');

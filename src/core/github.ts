@@ -287,7 +287,8 @@ export class GitHubClient {
       const asked = history.filter((e) => e.event === 'review_requested');
       const involved = asked.some((e) => isMe(e.requested_reviewer))
         || history.some((e) => (e.event === 'reviewed' || e.event === 'commented') && isMe(e.user ?? e.actor));
-      return !involved && asked.some((e) => e.requested_team);
+      // GitHub hides the team's name from most logins, so a request that names no person is a team request too.
+      return !involved && asked.some((e) => !e.requested_reviewer);
     };
 
     let personalOnce: Promise<string | null> | null = null;
