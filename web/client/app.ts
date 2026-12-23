@@ -94,6 +94,12 @@ const ago = (at: number) => {
   return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 };
 const until = (at: number) => { const m = Math.max(1, Math.round((at - Date.now()) / 60_000)); return m < 60 ? `${m} min` : `${Math.round(m / 60)} h`; };
+/** Items are marked done by the first check after their waiting time ends. */
+const doneAt = (dueAt: number) => {
+  const step = me.plan.checkMinutes * 60_000;
+  const next = Math.max(me.nextCheckAt, Date.now());
+  return next + Math.max(0, Math.ceil((dueAt - next) / step)) * step;
+};
 const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function detail(rule: Rule): string {
@@ -168,7 +174,7 @@ function rulesPanel(title: string, rules: Rule[], team: boolean): HTMLElement {
 }
 
 function itemRow(item: Item): HTMLElement {
-  const state = item.status === 'preview' ? 'Would mute' : item.status === 'waiting' ? `Done in ${until(item.dueAt ?? Date.now())}`
+  const state = item.status === 'preview' ? 'Would mute' : item.status === 'waiting' ? `Done in about ${until(doneAt(item.dueAt ?? Date.now()))}`
     : item.status === 'undone' ? 'Undone' : DID[item.action];
   return h('li', { className: 'note' },
     h('a', { className: 'title', href: item.link, target: '_blank', rel: 'noopener' }, item.title),
@@ -228,7 +234,7 @@ function draw() {
     h('label', { className: 'row' }, 'Wait before marking as done',
       h('select', { onchange: (e: Event) => act(() => call('PUT', '/api/settings', { waitMinutes: Number((e.target as HTMLSelectElement).value) })) },
         ...waits.map(([v, t]) => h('option', { value: String(v), selected: v === me.waitMinutes }, t)))),
-    h('p', { className: 'small soft' }, 'You can fully undo an item during this time.'),
+    h('p', { className: 'small soft' }, `You can fully undo an item during this time. It is marked done at the first check after that, and checks run every ${me.plan.checkMinutes} minutes.`),
     h('div', {}, h('button', { className: 'button danger tight', onclick: async () => {
       if (!confirm('Delete your account and all your data? This cannot be undone.')) return;
       try { const a = await call('DELETE', '/api/account'); alert(a.message); location.href = '/'; } catch (e) { toast((e as Error).message); }
