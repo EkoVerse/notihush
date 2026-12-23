@@ -272,8 +272,35 @@ test('huge inbox: stays inside the request limit per run and still finishes', as
     most = Math.max(most, s.gh.log.length - before);
     assert.ok(s.gh.log.length < 5000, 'must not loop forever');
   }
-  assert.ok(most <= 45, `used ${most} requests in one run`);
+  assert.ok(most <= 16, `used ${most} requests in one run`);
   assert.equal([...s.gh.threads.values()].filter((t) => !t.unread).length, 70 + 40);
+});
+
+test('huge inbox: after the first full look, new activity is found without reading everything again', async () => {
+  const s = await ready([{ kind: 'prereleases', action: 'read' }]);
+  for (let i = 0; i < 700; i++) s.gh.add(thread({ type: 'Release', updated_at: new Date(NOW.getTime() - 86_400_000 - i * 1000).toISOString() }));
+  // The oldest one is a pre-release, so finding it proves the first look reached the end.
+  const last = s.gh.add(thread({ type: 'Release', updated_at: daysAgo(3) }), { prerelease: true });
+  const runs = async () => {
+    s.queue.length = 0;
+    s.queue.push(1);
+    const from = s.gh.log.length;
+    let most = 0;
+    while (s.queue.length) {
+      s.queue.shift();
+      const before = s.gh.log.length;
+      await worker.queue({ messages: [{ body: { userId: 1 }, ack() {}, retry() {} }] }, s.env);
+      most = Math.max(most, s.gh.log.length - before);
+    }
+    return { total: s.gh.log.length - from, most };
+  };
+  assert.ok((await runs()).most <= 16, 'small steps');
+  assert.equal(s.gh.threads.get(last.id)!.unread, false);
+  s.clock.now += 5 * MINUTE;
+  const fresh = s.gh.add(thread({ type: 'Release', updated_at: new Date(s.clock.now).toISOString() }), { prerelease: true });
+  const next = await runs();
+  assert.equal(s.gh.threads.get(fresh.id)!.unread, false);
+  assert.ok(next.total <= 6, `used ${next.total} requests`);
 });
 
 test('quiet inbox: the next check costs a single request', async () => {

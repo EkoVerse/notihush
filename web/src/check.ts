@@ -4,12 +4,12 @@ import { GitHubClient, GitHubError } from '../../src/core/github.ts';
 import { decide } from '../../src/core/rules.ts';
 import type { MuteAction, Rule, Thread } from '../../src/core/types.ts';
 import { freshToken, seal } from './auth.ts';
-import { nowMs, web, type Env, type UserRow } from './env.ts';
+import { nowMs, web, type Env, type Statement, type UserRow } from './env.ts';
 import { PLANS, activeRules, planOf, type Plan } from './plans.ts';
 
-/** Cloudflare's free plan allows 50 outside requests per run. We stop earlier and continue next time. */
-const MAX_REQUESTS = 44;
-const MAX_PAGES = 6;
+/** Cloudflare's free plan allows about 10 ms of computing per run, so big checks are split into small steps. */
+const MAX_REQUESTS = 16;
+const MAX_PAGES = 2;
 const LOCK_MS = 5 * 60_000;
 
 export async function lockUser(env: Env, userId: number): Promise<UserRow | null> {
@@ -56,7 +56,7 @@ async function stillWanted(env: Env, user: UserRow): Promise<void> {
 /** Marks waiting items as done once their undo time is over. */
 async function finishWaiting(env: Env, client: GitHubClient, user: UserRow): Promise<void> {
   const { results } = await env.DB.prepare(
-    `SELECT id, thread_id, thread_updated_at, reason FROM events WHERE user_id = ? AND status = 'waiting' AND due_at <= ? ORDER BY due_at LIMIT 15`,
+    `SELECT id, thread_id, thread_updated_at, reason FROM events WHERE user_id = ? AND status = 'waiting' AND due_at <= ? ORDER BY due_at LIMIT 5`,
   ).bind(user.id, nowMs(env)).all();
   for (const row of results) {
     const snapshot = { id: row.thread_id, updated_at: row.thread_updated_at, reason: row.reason } as Thread;
@@ -94,69 +94,97 @@ async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: R
     .results.map((r) => [r.thread_id as string, r]));
   const kept = new Set((await env.DB.prepare('SELECT thread_id FROM kept_threads WHERE user_id = ?').bind(user.id).all()).results.map((r) => r.thread_id as string));
   const now = nowMs(env);
-  for (const thread of inbox.threads) {
-    const last = seen.get(thread.id);
-    if (last?.thread_updated_at === thread.updated_at) {
-      const changed = Date.parse(thread.updated_at);
-      const becameOld = ageRules.some((r) => {
-        const limit = changed + (r.days ?? Infinity) * 86_400_000;
-        return last.seen_at <= limit && now > limit;
-      });
-      if (!becameOld) continue;
-    }
-    const verdict = await decide(thread, rules, client.lookup(thread, user.login), { now: new Date(now), keepThreads: kept });
-    const statements = [
+  const oldest = inbox.threads.reduce<Thread | null>((min, t) => (!min || t.updated_at < min.updated_at ? t : min), null);
+  // When starting from the top, reaching a thread we already know means everything older was checked before.
+  const caughtUp = inbox.fromTop && !ageRules.length && !!oldest && seen.get(oldest.id)?.thread_updated_at === oldest.updated_at;
+  const looked: [string, string][] = [];
+  const later: Statement[] = [];
+  /** Saves many threads in one go, which is much lighter than one by one. */
+  const save = async (extra: Statement[] = []) => {
+    if (!looked.length && !later.length && !extra.length) return;
+    await stillWanted(env, user);
+    const list = JSON.stringify(looked);
+    await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO seen_threads (user_id, thread_id, thread_updated_at, seen_at) VALUES (?, ?, ?, ?)
+        `INSERT INTO seen_threads (user_id, thread_id, thread_updated_at, seen_at)
+         SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), ? FROM json_each(?) WHERE true
          ON CONFLICT (user_id, thread_id) DO UPDATE SET thread_updated_at = excluded.thread_updated_at, seen_at = excluded.seen_at`,
-      ).bind(user.id, thread.id, thread.updated_at, now),
-      // New activity cancels an older plan to mark this thread as done.
-      env.DB.prepare(`UPDATE events SET status = 'cancelled' WHERE user_id = ? AND thread_id = ? AND status = 'waiting' AND thread_updated_at <> ?`)
-        .bind(user.id, thread.id, thread.updated_at),
-    ];
-    if (verdict.action !== 'keep') {
-      const waiting = verdict.action === 'done' && user.wait_minutes > 0;
-      const status = user.apply ? (waiting ? 'waiting' : 'muted') : 'preview';
-      const rule = rules.find((r) => r.id === verdict.ruleId);
-      const save = env.DB.prepare(
-        `INSERT INTO events (user_id, thread_id, thread_updated_at, reason, title, repo, link, action, why, status, due_at, draft_url, draft_checked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (user_id, thread_id, thread_updated_at) DO UPDATE SET action = excluded.action, why = excluded.why, status = excluded.status,
-           due_at = excluded.due_at, draft_url = excluded.draft_url, reason = excluded.reason WHERE events.status IN ('cancelled', 'preview', 'waiting')`,
-      ).bind(
-        user.id, thread.id, thread.updated_at, thread.reason, await seal(env, user.id, thread.subject.title.slice(0, 300)), thread.repository.full_name,
-        threadLink(thread), verdict.action, verdict.why, status, status === 'waiting' ? now + user.wait_minutes * 60_000 : null,
-        user.apply && rule?.kind === 'drafts' ? thread.subject.url : null, now, now,
-      );
-      if (status === 'muted') {
-        // Written down before GitHub is changed, so nothing is ever muted without a record.
-        await stillWanted(env, user);
-        await save.run();
-        // A cancelled record is tried again on the next check.
-        const cancel = () => env.DB.prepare(`UPDATE events SET status = 'cancelled' WHERE user_id = ? AND thread_id = ? AND thread_updated_at = ?`)
-          .bind(user.id, thread.id, thread.updated_at).run();
-        let outcome: 'muted' | 'changed';
-        try {
-          outcome = await applyAction(client, thread, verdict.action as MuteAction);
-        } catch (error) {
-          await cancel();
-          throw error;
-        }
-        if (outcome === 'changed') {
-          await cancel();
-          continue;
-        }
-      } else {
-        statements.push(save);
-      }
-    }
-    await env.DB.batch(statements);
+      ).bind(user.id, now, list),
+      // New activity cancels an older plan to mark a thread as done.
+      env.DB.prepare(
+        `UPDATE events SET status = 'cancelled' WHERE user_id = ? AND status = 'waiting' AND EXISTS (
+           SELECT 1 FROM json_each(?) WHERE json_extract(value, '$[0]') = events.thread_id AND json_extract(value, '$[1]') <> events.thread_updated_at)`,
+      ).bind(user.id, list),
+      ...later, ...extra,
+    ]);
+  };
+  try {
+    await look();
+  } catch (error) {
+    // Keep what was finished, unless the rules changed meanwhile.
+    if (!(error instanceof Interrupted)) await save();
+    throw error;
   }
-  const oldest = inbox.threads.reduce((min, t) => (t.updated_at < min ? t.updated_at : min), '9999');
+  const truncated = inbox.truncated && !caughtUp;
   // One second later than the oldest, so items sharing that second are not skipped.
-  user.resume_before = inbox.truncated ? new Date(Date.parse(oldest) + 1000).toISOString().replace(/\.\d+Z/, 'Z') : null;
+  user.resume_before = truncated && oldest ? new Date(Date.parse(oldest.updated_at) + 1000).toISOString().replace(/\.\d+Z/, 'Z') : null;
   // After finishing the tail of a large inbox, start from the top again.
-  user.last_modified = inbox.truncated || !inbox.fromTop ? null : inbox.lastModified;
+  user.last_modified = truncated || !inbox.fromTop ? null : inbox.lastModified;
+  // Saved together, so the place we reached always matches the threads we looked at.
+  await save([env.DB.prepare('UPDATE users SET resume_before = ?, last_modified = ? WHERE id = ? AND rules_version = ?')
+    .bind(user.resume_before, user.last_modified, user.id, user.rules_version)]);
+
+  async function look() {
+    for (const thread of inbox.threads) {
+      const last = seen.get(thread.id);
+      if (last?.thread_updated_at === thread.updated_at) {
+        const changed = Date.parse(thread.updated_at);
+        const becameOld = ageRules.some((r) => {
+          const limit = changed + (r.days ?? Infinity) * 86_400_000;
+          return last.seen_at <= limit && now > limit;
+        });
+        if (!becameOld) continue;
+      }
+      const verdict = await decide(thread, rules, client.lookup(thread, user.login), { now: new Date(now), keepThreads: kept });
+      if (verdict.action !== 'keep') {
+        const waiting = verdict.action === 'done' && user.wait_minutes > 0;
+        const status = user.apply ? (waiting ? 'waiting' : 'muted') : 'preview';
+        const rule = rules.find((r) => r.id === verdict.ruleId);
+        const record = env.DB.prepare(
+          `INSERT INTO events (user_id, thread_id, thread_updated_at, reason, title, repo, link, action, why, status, due_at, draft_url, draft_checked_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (user_id, thread_id, thread_updated_at) DO UPDATE SET action = excluded.action, why = excluded.why, status = excluded.status,
+             due_at = excluded.due_at, draft_url = excluded.draft_url, reason = excluded.reason WHERE events.status IN ('cancelled', 'preview', 'waiting')`,
+        ).bind(
+          user.id, thread.id, thread.updated_at, thread.reason, await seal(env, user.id, thread.subject.title.slice(0, 300)), thread.repository.full_name,
+          threadLink(thread), verdict.action, verdict.why, status, status === 'waiting' ? now + user.wait_minutes * 60_000 : null,
+          user.apply && rule?.kind === 'drafts' ? thread.subject.url : null, now, now,
+        );
+        if (status === 'muted') {
+          // Written down before GitHub is changed, so nothing is ever muted without a record.
+          await stillWanted(env, user);
+          await record.run();
+          // A cancelled record is tried again on the next check.
+          const cancel = () => env.DB.prepare(`UPDATE events SET status = 'cancelled' WHERE user_id = ? AND thread_id = ? AND thread_updated_at = ?`)
+            .bind(user.id, thread.id, thread.updated_at).run();
+          let outcome: 'muted' | 'changed';
+          try {
+            outcome = await applyAction(client, thread, verdict.action as MuteAction);
+          } catch (error) {
+            await cancel();
+            throw error;
+          }
+          if (outcome === 'changed') {
+            await cancel();
+            continue;
+          }
+        } else {
+          later.push(record);
+        }
+      }
+      looked.push([thread.id, thread.updated_at]);
+    }
+  }
 }
 
 /** One background check for one user. "more" means it stopped at a limit and should continue right away. */
