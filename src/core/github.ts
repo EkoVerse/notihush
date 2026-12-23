@@ -269,8 +269,15 @@ export class GitHubClient {
       return (others.length ? others : [s.user]).map(actor);
     };
 
+    const personal = async (): Promise<string | null> => {
+      const res = await this.send('GET', `/notifications/threads/${encodeURIComponent(thread.id)}/subscription`);
+      if (res.status === 401) throw this.fail(res);
+      if (res.status === 404) return null;
+      return res.ok ? ((await res.json()) as Json).reason ?? 'unknown' : 'unknown';
+    };
+
     let detailsOnce: Promise<Details | null> | null = null;
     let actorsOnce: Promise<Actor[] | null> | null = null;
-    return { details: () => (detailsOnce ??= details()), actors: () => (actorsOnce ??= actors()) };
+    return { details: () => (detailsOnce ??= details()), actors: () => (actorsOnce ??= actors()), personal };
   }
 }

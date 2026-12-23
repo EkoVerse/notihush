@@ -117,7 +117,7 @@ keep_threads: [123456]    # thread numbers to leave alone
 ## How it avoids hiding something important
 
 - **Direct mentions, review requests, assignments, security alerts, approvals and invitations are kept.** A rule can only touch them if you name them with `include`. Focus mode is the one exception: it also quiets assignments.
-- **It looks twice.** GitHub can label a notification "subscribed" when you are a reviewer or assignee. NotiHush checks the pull request or issue itself before muting it.
+- **It looks twice.** GitHub can label a notification "subscribed" when you were really mentioned or asked to review. NotiHush checks GitHub's own record of why you are involved, and the pull request or issue itself, before muting it.
 - **"Keep" always wins.** When two muting rules disagree, the gentler one wins: read, then done, then unsubscribe.
 - **When it can't check something, the notification stays in your inbox.**
 - **It starts in preview.** Nothing changes until you say so.
@@ -146,7 +146,7 @@ The Action has no undo button. Add the thread number from the run summary to `ke
 
 **Is my login safe?** With a `notifications` token, NotiHush can read your notification list, mark items read or done, and change thread subscriptions. It can't read or change your code. The web app stores your login encrypted and never writes it to logs.
 
-**Does it work with private repositories?** Partly. With only the `notifications` permission, it can't see whether a private pull request is a draft or who commented. Bot, draft and pre-release rules leave those alone, and other rules only mark private issues and pull requests as read. For the Action and terminal, a token that also has `repo` removes this limit, but it can read and change your code, so think first.
+**Does it work with private repositories?** Partly. With only the `notifications` permission, it can't see whether a private pull request is a draft or who commented. Bot, draft and pre-release rules leave those alone. Other rules work, but keep a private item when you are involved in it, for example because you commented. For the Action and terminal, a token that also has `repo` removes this limit, but it can read and change your code, so think first.
 
 **Why can't I use a fine-grained token?** GitHub's notifications API only accepts classic tokens and OAuth logins.
 

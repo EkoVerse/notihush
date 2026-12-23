@@ -132,11 +132,36 @@ test('GitHub says "subscribed" but you are reviewer or assignee: every rule keep
   assert.equal(await action(gh, review, { kind: 'repos', repos: ['acme'], action: 'done', include: ['review_requested', 'assign'] }), 'done');
 });
 
-test('private threads we cannot check are never marked done or unsubscribed', async () => {
+test('private threads: the real reason is found even when the label says "subscribed"', async () => {
   const gh = new FakeGitHub();
-  for (const action of ['done', 'unsubscribe']) {
-    const v = await verdict(gh, gh.add(thread({ private: true })), [{ kind: 'repos', repos: ['acme'], action }]);
-    assert.deepEqual([v.action, v.careful], ['read', true]);
+  const rules = [{ kind: 'focus' }, { kind: 'repos', repos: ['acme'] }, { kind: 'older_than', days: 1 }];
+  for (const rule of rules) for (const action of ['read', 'done', 'unsubscribe']) for (const reason of ['review_requested', 'mention', 'security_alert', 'approval_requested']) {
+    const t = gh.add(thread({ private: true, updated_at: daysAgo(3) }));
+    gh.records.set(t.id, reason);
+    const v = await verdict(gh, t, [{ ...rule, action }]);
+    assert.equal(v.action, 'keep', `${rule.kind} ${action} ${reason}`);
+    assert.match(v.why, /^Kept because/);
+  }
+});
+
+test('private threads: muted when you only watch the repository, kept when you are involved in an unknown way', async () => {
+  const gh = new FakeGitHub();
+  const rule = { kind: 'repos', repos: ['acme'], action: 'done' };
+  assert.equal(await action(gh, thread({ private: true }), rule), 'done');
+  for (const reason of ['comment', 'author', 'manual', 'state_change']) {
+    const v = await verdict(gh, gh.add(thread({ private: true, reason })), [rule]);
+    assert.deepEqual([v.action, v.careful], ['keep', true], reason);
+  }
+  gh.intercept = (_m, url) => (url.pathname.endsWith('/subscription') ? new Response('{}', { status: 451 }) : undefined);
+  assert.equal(await action(gh, thread({ private: true }), rule), 'keep');
+});
+
+test('a mention hidden behind the label "subscribed" is kept in public repositories and discussions too', async () => {
+  const gh = new FakeGitHub();
+  for (const type of ['PullRequest', 'Issue', 'Discussion']) {
+    const t = gh.add(thread({ type }), { user: bot() });
+    gh.records.set(t.id, 'mention');
+    assert.equal(await action(gh, t, { kind: 'focus' }), 'keep', type);
   }
 });
 

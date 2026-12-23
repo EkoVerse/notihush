@@ -45,6 +45,7 @@ async function draw() {
     const verdict = await decide(thread, rules, {
       details: async () => ({ draft: false, prerelease: false, reviewMe: false, assignedMe: false, ...details }),
       actors: async () => actors,
+      personal: async () => null,
     }, { now });
     const quiet = verdict.action !== 'keep';
     if (!quiet) left++;

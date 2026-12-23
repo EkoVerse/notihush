@@ -75,7 +75,7 @@ test('new activity during the run protects the thread', async () => {
   const gh = new FakeGitHub();
   const t = gh.add(thread());
   gh.intercept = (method, url) => {
-    if (method === 'GET' && url.pathname.includes('/threads/')) gh.threads.set(t.id, { ...t, reason: 'mention', updated_at: daysAgo(0) });
+    if (method === 'GET' && /\/threads\/\w+$/.test(url.pathname)) gh.threads.set(t.id, { ...t, reason: 'mention', updated_at: daysAgo(0) });
   };
   const result = await go(gh, everything('done'));
   assert.equal(result.decisions[0]!.outcome, 'changed');

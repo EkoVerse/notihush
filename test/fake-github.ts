@@ -38,6 +38,8 @@ export class FakeGitHub {
   threads = new Map<string, Thread>();
   done = new Set<string>();
   unsubscribed = new Set<string>();
+  /** GitHub's own record of why you are involved. Without one, the label is used; "subscribed" means no record. */
+  records = new Map<string, string>();
   /** Extra JSON by full URL without the query string. */
   pages = new Map<string, unknown>();
   log: string[] = [];
@@ -100,6 +102,10 @@ export class FakeGitHub {
       if (match[2]) {
         // GitHub answers 204 for releases too, but nothing happens.
         if (method === 'DELETE') { if (found.subject.type !== 'Release') this.unsubscribed.add(found.id); return new Response(null, { status: 204, headers }); }
+        if (method === 'GET') {
+          const reason = this.records.get(found.id) ?? found.reason;
+          return reason === 'subscribed' || found.subject.type === 'Release' ? json({ message: 'Not Found' }, 404) : json({ subscribed: true, ignored: false, reason });
+        }
         if (method === 'PUT') { this.unsubscribed.delete(found.id); return json({ subscribed: true, ignored: false }); }
       }
       if (method === 'GET') return json(found);

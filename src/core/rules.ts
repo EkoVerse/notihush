@@ -140,22 +140,26 @@ export async function decide(
   }
   if (!best) return keep(careful ? 'We could not check this one, so we kept it' : 'No rule matched', null, careful);
 
-  // GitHub shows only one reason per thread, and it can say "subscribed" even when you were made
-  // reviewer or assignee as the thread was opened. So look at the thread itself before muting it.
-  const mayMuteReview = isAllowedToMute('review_requested', best);
-  const mayMuteAssigned = isAllowedToMute('assign', best);
-  const canNeedYou = thread.subject.type === 'PullRequest' || thread.subject.type === 'Issue';
-  if (canNeedYou && !(mayMuteReview && mayMuteAssigned)) {
-    const details = await lookup.details();
-    if (details?.reviewMe && !mayMuteReview) return keep('Kept because a review was requested from you');
-    if (details?.assignedMe && !mayMuteAssigned) return keep('Kept because it is assigned to you');
-    if (!details) {
-      return {
-        action: 'read',
-        ruleId: best.id,
-        why: `${describeRule(best)}. We could not rule out a review request, so it stays in your inbox`,
-        careful: true,
-      };
+  // Releases and workflow runs have no people attached, so there is nothing more to check.
+  const { type } = thread.subject;
+  if (type !== 'Release' && type !== 'CheckSuite' && type !== 'WorkflowRun') {
+    // The label on a thread can say "subscribed" even when you were mentioned or made reviewer as it was
+    // opened. GitHub's own record of why you are involved has the real reason, also for private repositories.
+    const personal = await lookup.personal();
+    if (personal && !isAllowedToMute(personal, best)) return keep(`Kept because ${PROTECTED_REASONS[personal]}`);
+
+    // That record keeps only one reason, so look at the thread itself too.
+    const mayHideReview = type !== 'PullRequest' || isAllowedToMute('review_requested', best);
+    const mayHideAssigned = (type !== 'PullRequest' && type !== 'Issue') || isAllowedToMute('assign', best);
+    if (personal === 'unknown' || !(mayHideReview && mayHideAssigned)) {
+      const details = await lookup.details();
+      if (details?.reviewMe && !mayHideReview) return keep('Kept because a review was requested from you');
+      if (details?.assignedMe && !mayHideAssigned) return keep('Kept because it is assigned to you');
+      // No record at all means you only watch the repository, so nobody is waiting for you there.
+      if (!details && personal !== null) {
+        if (personal !== 'team_mention') return keep('You are involved and we could not check how, so we kept it', best.id, true);
+        return { action: 'read', ruleId: best.id, why: `${describeRule(best)}. We could not rule out a review request, so it stays in your inbox`, careful: true };
+      }
     }
   }
   // GitHub accepts "unsubscribe" for these but ignores it: every release or run is its own thread.

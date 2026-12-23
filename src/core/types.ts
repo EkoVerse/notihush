@@ -57,6 +57,8 @@ export interface Lookup {
   details(): Promise<Details | null>;
   /** Everyone who did something since you last read the thread, not counting you. */
   actors(): Promise<Actor[] | null>;
+  /** Why GitHub links you personally to this thread. null when you only see it because you watch the repository. */
+  personal(): Promise<string | null>;
 }
 
 export interface Verdict {
