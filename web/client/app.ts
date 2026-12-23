@@ -71,10 +71,13 @@ async function act(work: Work): Promise<boolean> {
     return false;
   }
 }
-/** For actions that start a check: refreshes the page until that check is finished. */
+/** For actions that start a check. */
 async function actAndFollow(work: Work) {
   const before = me.lastCheckAt;
-  if (!(await act(work))) return;
+  if (await act(work)) await followCheck(before);
+}
+/** Refreshes the page until a check newer than "before" is finished. */
+async function followCheck(before: number | null) {
   for (let i = 0; i < 20 && (me.checking || me.lastCheckAt === before); i++) {
     await new Promise((r) => setTimeout(r, 2000));
     try { await refresh(); } catch { return; }
@@ -264,7 +267,7 @@ async function start() {
     sessionStorage.removeItem('invite');
     if (confirm('Join this team? Its shared rules will also run on your notifications.')) await act(() => call('POST', '/api/team/join', { code }));
   }
-  if (me.checking || (me.rules.length > 0 && !me.lastCheckAt)) void followCheck();
+  if (me.checking || (me.rules.length > 0 && !me.lastCheckAt)) void followCheck(me.lastCheckAt);
   // Keep the page current, but never redraw while someone is typing.
   setInterval(() => {
     const typing = document.activeElement?.matches('input[type=text], input[type=number], select');
