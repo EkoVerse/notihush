@@ -6,11 +6,39 @@ GitHub tells you about every bot update, draft, beta release and busy repo. The 
 
 ![Sample inbox with four rules switched on: five of ten notifications are muted, and mentions and review requests are marked "Always kept"](docs/demo.jpg)
 
-[Try the demo without signing in](https://notihush.ekoverse.in/#demo) · [Use the web app](https://notihush.ekoverse.in) · [Run it yourself](#quick-start)
-
 ## Quick start
 
-Run it free as a scheduled GitHub Action, in three steps. Use a **private** repository, so your rules stay private.
+Nothing to install.
+
+1. **Sign in** with GitHub at [notihush.ekoverse.in](https://notihush.ekoverse.in). It asks for one permission: your notifications.
+2. **Switch on the rules you want**, such as "Mute bots". You see what they would mute, and nothing changes yet.
+3. **Press "Turn on NotiHush".** It keeps working in the background, and you can undo what it does.
+
+Not sure yet? [Try the demo without signing in](https://notihush.ekoverse.in/#demo).
+
+![Dashboard showing how many notifications were muted, with a switch for each rule](docs/dashboard.jpg)
+
+Free covers three rules, checks every 30 minutes and keeps 7 days of history. Pro and Team plans aren't open yet.
+
+## Run it yourself
+
+Prefer to keep everything in your own hands? The same rules run from your terminal or as a GitHub Action, with no limit on rules. You can also [host the web app yourself](docs/hosting.md).
+
+### From your terminal
+
+You need [Node.js](https://nodejs.org) 22.18 or newer. If you use the [GitHub CLI](https://cli.github.com), you are already signed in.
+
+```sh
+npx github:EkoVerse/notihush init          # creates notihush.yml
+npx github:EkoVerse/notihush run           # preview
+npx github:EkoVerse/notihush run --apply   # do it
+npx github:EkoVerse/notihush history       # what was muted
+npx github:EkoVerse/notihush undo 1        # undo one item
+```
+
+### As a scheduled GitHub Action
+
+Use a **private** repository, so your rules stay private.
 
 **1. Add your rules** in a file named `notihush.yml`:
 
@@ -48,21 +76,9 @@ jobs:
 
 Open the Actions tab, choose NotiHush and press "Run workflow". The summary shows what would be muted. When you are happy, change `apply` to `true`.
 
-### From your terminal
-
-You need [Node.js](https://nodejs.org) 22.18 or newer. If you use the [GitHub CLI](https://cli.github.com), you are already signed in.
-
-```sh
-npx github:EkoVerse/notihush init          # creates notihush.yml
-npx github:EkoVerse/notihush run           # preview
-npx github:EkoVerse/notihush run --apply   # do it
-npx github:EkoVerse/notihush history       # what was muted
-npx github:EkoVerse/notihush undo 1        # undo one item
-```
-
 ## Rules
 
-Write rules as sentences:
+In the web app, most rules are switches. You can also write a rule as a sentence, everywhere:
 
 | You want to | Write |
 |---|---|
@@ -117,14 +133,6 @@ GitHub doesn't let any app move a notification back from Done or mark it unread.
 | Unsubscribe | Subscribes you again | Same |
 
 The Action has no undo button. Add the thread number from the run summary to `keep_threads` instead.
-
-## Web app
-
-![Dashboard showing how many notifications were muted, with a switch for each rule](docs/dashboard.jpg)
-
-The [web app](https://notihush.ekoverse.in) runs the same rules in the background, with switches, a history, undo, and a list of muted drafts that are now ready. Free covers three rules, checks every 30 minutes and keeps 7 days of history. Pro and Team plans aren't open yet.
-
-You can also [host it yourself](docs/hosting.md).
 
 ## How it compares
 
