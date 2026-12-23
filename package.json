@@ -1,6 +1,6 @@
 {
   "name": "notihush",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Quiet your GitHub notifications with simple rules. Mentions and review requests stay safe.",
   "type": "module",
   "license": "AGPL-3.0-only",
