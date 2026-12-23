@@ -54,27 +54,34 @@ async function refresh() {
   draw();
 }
 /** Runs one change, shows the answer, and always ends with what the server really has. */
-async function act(work: () => Promise<{ message?: string; link?: string } | void>) {
+type Work = () => Promise<{ message?: string; link?: string } | void>;
+/** Runs one action and says how it went. true when it worked. */
+async function act(work: Work): Promise<boolean> {
   try {
     const answer = await work();
     if (answer?.message) toast(answer.message, answer.link);
     await refresh();
+    return true;
   } catch (error) {
-    if (error instanceof SignedOut) return signedOut();
-    toast((error as Error).message);
-    if (me) draw();
+    if (error instanceof SignedOut) signedOut();
+    else {
+      toast((error as Error).message);
+      if (me) draw();
+    }
+    return false;
   }
 }
-async function followCheck() {
-  for (let i = 0; i < 20; i++) {
+/** For actions that start a check: refreshes the page until that check is finished. */
+async function actAndFollow(work: Work) {
+  const before = me.lastCheckAt;
+  if (!(await act(work))) return;
+  for (let i = 0; i < 20 && (me.checking || me.lastCheckAt === before); i++) {
     await new Promise((r) => setTimeout(r, 2000));
-    const before = me.lastCheckAt;
     try { await refresh(); } catch { return; }
-    if (!me.checking && me.lastCheckAt !== before) return;
   }
 }
 const saveRules = (rules: Rule[], team = false) =>
-  act(() => call('PUT', team ? '/api/team/rules' : '/api/rules', { rules })).then(() => { if (!team) void followCheck(); });
+  (team ? act : actAndFollow)(() => call('PUT', team ? '/api/team/rules' : '/api/rules', { rules }));
 
 const ago = (at: number) => {
   const minutes = Math.round((Date.now() - at) / 60_000);
@@ -146,10 +153,9 @@ function rulesPanel(title: string, rules: Rule[], team: boolean): HTMLElement {
       className: 'field',
       onsubmit: (e: Event) => {
         e.preventDefault();
-        void act(async () => {
+        void (team ? act : actAndFollow)(async () => {
           const { rule } = await call('POST', '/api/parse', { text: text.value });
           await call('PUT', team ? '/api/team/rules' : '/api/rules', { rules: [...rules, { ...rule, id: newId() }] });
-          if (!team) void followCheck();
           return { message: 'Rule added.' };
         });
       },
@@ -197,13 +203,13 @@ function draw() {
     ? h('div', { className: 'banner', role: 'alert' }, h('p', {}, me.problem.text), me.problem.kind !== 'temporary' && h('a', { className: 'button tight', href: '/auth/login' }, 'Sign in again'))
     : !me.apply && h('div', { className: 'banner calm' },
       h('p', {}, hasRules ? `Preview: your rules would mute ${me.counts.preview}. Nothing has been changed on GitHub.` : 'Welcome! Switch on a rule below to see what it would mute. Nothing changes on GitHub yet.'),
-      hasRules && h('button', { className: 'button main', onclick: () => act(() => call('PUT', '/api/settings', { apply: true })).then(followCheck) }, 'Turn on NotiHush'));
+      hasRules && h('button', { className: 'button main', onclick: () => actAndFollow(() => call('PUT', '/api/settings', { apply: true })) }, 'Turn on NotiHush'));
   const stat = (n: number, label: string) => h('div', {}, h('strong', {}, String(n)), h('span', { className: 'soft small' }, label));
   const status = h('section', { className: 'panel' },
     h('div', { className: 'row' }, h('h1', { className: 'small-title' }, me.apply ? 'NotiHush is on' : 'Preview mode'),
       h('div', { className: 'row' },
         me.apply && h('button', { className: 'button plain tight', onclick: () => act(() => call('PUT', '/api/settings', { apply: false })) }, 'Pause'),
-        h('button', { className: 'button tight', disabled: me.checking, onclick: () => act(() => call('POST', '/api/check', {})).then(followCheck) }, me.checking ? 'Checking...' : 'Check now'))),
+        h('button', { className: 'button tight', disabled: me.checking, onclick: () => actAndFollow(() => call('POST', '/api/check', {})) }, me.checking ? 'Checking...' : 'Check now'))),
     h('div', { className: 'stats' }, stat(me.counts.week, 'muted in 7 days'), stat(me.counts.waiting, 'waiting to be marked done'), stat(me.counts.preview, 'would be muted')),
     h('p', { className: 'small soft' }, `${me.lastCheckAt ? `Last check ${ago(me.lastCheckAt)}. ` : ''}Checks every ${me.plan.checkMinutes} minutes.`));
   const drafts = readyDrafts.length > 0 && h('section', { className: 'panel' }, h('h2', {}, 'Ready for review'),
