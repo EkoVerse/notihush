@@ -48,7 +48,7 @@ On Windows, a very long folder path can stop the local database from opening. Mo
 
    ```sh
    npx wrangler d1 migrations apply notihush --remote --config web/wrangler.jsonc
-   npm run build
+   npm run bundle
    npx wrangler deploy --config web/wrangler.jsonc
    ```
 

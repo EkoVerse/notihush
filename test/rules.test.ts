@@ -274,3 +274,86 @@ test('protected threads cost no extra requests', async () => {
   await action(gh, gh.add(thread({ reason: 'mention' }), { user: bot() }), { kind: 'bots' });
   assert.equal(gh.log.length, 0);
 });
+
+test('closed: mutes closed and merged pull requests and closed issues, keeps open ones', async () => {
+  const gh = new FakeGitHub();
+  const rule = { kind: 'closed', action: 'done' };
+  assert.equal(await action(gh, gh.add(thread(), { user: human(), state: 'closed', merged: true }), rule), 'done');
+  assert.equal(await action(gh, gh.add(thread(), { user: human(), state: 'closed', merged: false }), rule), 'done');
+  assert.equal(await action(gh, gh.add(thread({ type: 'Issue' }), { user: human(), state: 'closed' }), rule), 'done');
+  assert.equal(await action(gh, gh.add(thread(), { user: human() }), rule), 'keep');
+  assert.equal(await action(gh, gh.add(thread({ type: 'Issue' }), { user: human() }), rule), 'keep');
+  assert.equal(await action(gh, gh.add(thread({ type: 'Release' }), { user: human() }), rule), 'keep');
+});
+
+test('closed: finished review requests and assignments go quiet, open ones and all mentions stay', async () => {
+  const gh = new FakeGitHub();
+  const rule = { kind: 'closed' };
+  for (const [reason, open, closed] of [['review_requested', 'keep', 'read'], ['assign', 'keep', 'read'], ['mention', 'keep', 'keep'], ['security_alert', 'keep', 'keep']] as const) {
+    const facts = { user: human(), requested_reviewers: reason === 'review_requested' ? [human('aman')] : [], assignees: reason === 'assign' ? [human('aman')] : [] };
+    const v = await verdict(gh, gh.add(thread({ reason }), facts), [rule]);
+    assert.equal(v.action, open, `open ${reason}`);
+    assert.match(v.why, /^Kept because/, 'the reason stays clear');
+    assert.equal(await action(gh, gh.add(thread({ reason }), { ...facts, state: 'closed' }), rule), closed, `closed ${reason}`);
+  }
+  const hidden = gh.add(thread(), { user: human(), state: 'closed' });
+  gh.records.set(hidden.id, 'mention');
+  assert.equal(await action(gh, hidden, rule), 'keep');
+});
+
+test('closed and team reviews: private items we cannot see are kept, and a keep rule wins', async () => {
+  const gh = new FakeGitHub();
+  for (const kind of ['closed', 'team_reviews']) {
+    const v = await verdict(gh, gh.add(thread({ private: true, reason: 'review_requested' })), [{ kind, action: 'done' }]);
+    assert.deepEqual([v.action, v.careful], ['keep', true], kind);
+  }
+  const t = gh.add(thread(), { user: human(), state: 'closed' });
+  assert.equal(await action(gh, t, { id: 'a', kind: 'closed' }, { id: 'b', kind: 'repos', repos: ['acme/*'], action: 'keep' }), 'keep');
+});
+
+const team = { event: 'review_requested', requested_team: { slug: 'web' } };
+const mine = { event: 'review_requested', requested_reviewer: human('Aman') };
+
+test('team reviews: mutes a request to a team, keeps a request to you', async () => {
+  const gh = new FakeGitHub();
+  const rule = { kind: 'team_reviews', action: 'done' };
+  const ask = (timeline: unknown[], facts = {}, over = {}) => gh.add(thread({ reason: 'review_requested', ...over }), { user: human(), ...facts }, { timeline });
+  assert.equal(await action(gh, ask([team]), rule), 'done');
+  assert.equal(await action(gh, ask([mine], { requested_reviewers: [human('aman')] }), rule), 'keep', 'only you');
+  assert.equal(await action(gh, ask([team, mine], { requested_reviewers: [human('aman')] }), rule), 'keep', 'team and you');
+  assert.equal(await action(gh, ask([team, mine]), rule), 'keep', 'you were asked earlier');
+  assert.equal(await action(gh, ask([team, { event: 'reviewed', user: human('aman') }]), rule), 'keep', 'you already reviewed');
+  assert.equal(await action(gh, ask([team, { event: 'commented', actor: human('aman') }]), rule), 'keep', 'you already commented');
+  assert.equal(await action(gh, ask([team], { assignees: [human('aman')] }), rule), 'keep', 'assigned to you');
+  assert.equal(await action(gh, ask([]), rule), 'keep', 'no team request to be seen');
+  assert.equal(await action(gh, ask([team], {}, { reason: 'mention' }), rule), 'keep', 'mention');
+});
+
+test('team reviews: finds requests labelled "subscribed", and leaves pull requests you only watch alone', async () => {
+  const gh = new FakeGitHub();
+  const rule = { kind: 'team_reviews' };
+  const hidden = gh.add(thread(), { user: human() }, { timeline: [team] });
+  gh.records.set(hidden.id, 'review_requested');
+  assert.equal(await action(gh, hidden, rule), 'read');
+  assert.equal(await action(gh, gh.add(thread(), { user: human() }, { timeline: [team] }), rule), 'keep');
+});
+
+test('team reviews: a very long or unreadable history is kept', async () => {
+  const gh = new FakeGitHub();
+  const rule = { kind: 'team_reviews' };
+  const long = gh.add(thread({ reason: 'review_requested' }), { user: human() }, { timeline: [team, ...Array(99).fill({ event: 'labeled' })] });
+  const lost = gh.add(thread({ reason: 'review_requested' }), { user: human() }, { timeline: [team] });
+  gh.pages.delete(lost.subject.url!.replace('/pulls/', '/issues/') + '/timeline');
+  for (const t of [long, lost]) {
+    const v = await verdict(gh, t, [rule]);
+    assert.deepEqual([v.action, v.careful], ['keep', true]);
+  }
+});
+
+test('when the gentlest rule may not touch a thread, the next rule still gets its turn', async () => {
+  const gh = new FakeGitHub();
+  const t = gh.add(thread(), { user: bot(), state: 'closed' });
+  gh.records.set(t.id, 'review_requested');
+  assert.equal(await action(gh, t, { id: 'a', kind: 'bots' }), 'keep');
+  assert.equal(await action(gh, t, { id: 'a', kind: 'bots' }, { id: 'b', kind: 'closed', action: 'done' }), 'done');
+});

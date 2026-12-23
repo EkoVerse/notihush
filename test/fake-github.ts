@@ -48,7 +48,7 @@ export class FakeGitHub {
   /** Return a Response to override normal behaviour for one request. */
   intercept: ((method: string, url: URL, count: number) => Response | Error | void) | null = null;
 
-  add(t: Thread, subject?: Record<string, unknown>, extra: { comments?: unknown[]; reviews?: unknown[] } = {}): Thread {
+  add(t: Thread, subject?: Record<string, unknown>, extra: { comments?: unknown[]; reviews?: unknown[]; timeline?: unknown[] } = {}): Thread {
     this.threads.set(t.id, t);
     if (subject && t.subject.url) {
       const comments_url = `${t.subject.url}/comments`;
@@ -58,6 +58,7 @@ export class FakeGitHub {
       });
       this.pages.set(comments_url, extra.comments ?? []);
       this.pages.set(`${t.subject.url}/reviews`, extra.reviews ?? []);
+      this.pages.set(`${t.subject.url.replace('/pulls/', '/issues/')}/timeline`, extra.timeline ?? []);
     }
     return t;
   }

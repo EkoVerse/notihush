@@ -4,7 +4,7 @@
 
 GitHub tells you about every bot update, draft, beta release and busy repo. The one review request that needs you is somewhere in the middle. NotiHush clears out the rest, and shows you why it muted each thing.
 
-![Sample inbox with four rules switched on: five of ten notifications are muted, and mentions and review requests are marked "Always kept"](docs/demo.jpg)
+![Sample inbox with five rules switched on: six of eleven notifications are muted, and mentions and review requests are marked "Always kept"](docs/demo.jpg)
 
 ## Quick start
 
@@ -85,7 +85,9 @@ In the web app, most rules are switches. You can also write a rule as a sentence
 | Mute bots, all or some | `mute all bots` or `mute dependabot and renovate` |
 | Mute drafts | `mute draft pull requests` |
 | Mute pre-releases, keep full releases | `mute pre-releases` |
+| Mute what is closed or merged | `mute closed and merged` |
 | Mute team mentions, keep mentions of you | `mute team mentions` |
+| Mute review requests to a team, keep the ones to you | `mute team review requests` |
 | Mute a repo or a whole organization | `mute everything from acme/website` or `mute everything from acme/*` |
 | Mute old threads | `mute anything older than 30 days` |
 | See only reviews and direct mentions | `focus mode` |
@@ -98,7 +100,7 @@ Limit a rule with `in acme/website`. Choose the action by writing `mark as read`
 
 ```yaml
 rules:
-  - kind: bots            # bots, drafts, prereleases, team_mentions, repos, older_than, focus
+  - kind: bots            # bots, drafts, prereleases, closed, team_mentions, team_reviews, repos, older_than, focus
     action: done          # read, done, unsubscribe, keep
     bots: [dependabot]    # optional
     repos: [acme/*]       # optional, needed for "repos"
@@ -116,7 +118,7 @@ keep_threads: [123456]    # thread numbers to leave alone
 
 ## How it avoids hiding something important
 
-- **Direct mentions, review requests, assignments, security alerts, approvals and invitations are kept.** A rule can only touch them if you name them with `include`. Focus mode is the one exception: it also quiets assignments.
+- **Direct mentions, review requests, assignments, security alerts, approvals and invitations are kept.** A rule can only touch them if you name them with `include`. There are three exceptions, because that is what these rules are for: focus mode also quiets assignments, "closed and merged" also quiets finished review requests and assignments, and "team review requests" quiets requests that went to a team and never to you by name.
 - **It looks twice.** GitHub can label a notification "subscribed" when you were really mentioned or asked to review. NotiHush checks GitHub's own record of why you are involved, and the pull request or issue itself, before muting it.
 - **"Keep" always wins.** When two muting rules disagree, the gentler one wins: read, then done, then unsubscribe.
 - **When it can't check something, the notification stays in your inbox.**
@@ -146,7 +148,7 @@ The Action has no undo button. Add the thread number from the run summary to `ke
 
 **Is my login safe?** With a `notifications` token, NotiHush can read your notification list, mark items read or done, and change thread subscriptions. It can't read or change your code. The web app stores your login encrypted and never writes it to logs.
 
-**Does it work with private repositories?** Partly. With only the `notifications` permission, it can't see whether a private pull request is a draft or who commented. Bot, draft and pre-release rules leave those alone. Other rules work, but keep a private item when you are involved in it, for example because you commented. For the Action and terminal, a token that also has `repo` removes this limit, but it can read and change your code, so think first.
+**Does it work with private repositories?** Partly. With only the `notifications` permission, it can't see whether a private pull request is a draft, closed or merged, who commented, or whether a review was asked of you or your team. Bot, draft, pre-release, closed and team review rules leave those alone. Other rules work, but keep a private item when you are involved in it, for example because you commented. For the Action and terminal, a token that also has `repo` removes this limit, but it can read and change your code, so think first.
 
 **Why can't I use a fine-grained token?** GitHub's notifications API only accepts classic tokens and OAuth logins.
 

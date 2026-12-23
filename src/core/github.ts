@@ -237,6 +237,7 @@ export class GitHubClient {
       return {
         draft: s.draft === true && s.state !== 'closed',
         prerelease: s.prerelease === true,
+        closed: s.state === 'closed',
         reviewMe: (s.requested_reviewers ?? []).some(isMe),
         assignedMe: (s.assignees ?? []).some(isMe),
       };
@@ -276,8 +277,22 @@ export class GitHubClient {
       return res.ok ? ((await res.json()) as Json).reason ?? 'unknown' : 'unknown';
     };
 
+    const teamReviewOnly = async (): Promise<boolean | null> => {
+      const s = await getSubject();
+      if (!s) return null;
+      if ((s.requested_reviewers ?? []).some(isMe) || isMe(s.user)) return false;
+      // Only the history shows whether you were ever asked by name, or already took part.
+      const history = (await this.peek(`${url!.replace(/\/pulls\/(\d+)$/, '/issues/$1')}/timeline?per_page=100`)) as Json[] | null;
+      if (!history || history.length >= 100) return null;
+      const asked = history.filter((e) => e.event === 'review_requested');
+      const involved = asked.some((e) => isMe(e.requested_reviewer))
+        || history.some((e) => (e.event === 'reviewed' || e.event === 'commented') && isMe(e.user ?? e.actor));
+      return !involved && asked.some((e) => e.requested_team);
+    };
+
+    let personalOnce: Promise<string | null> | null = null;
     let detailsOnce: Promise<Details | null> | null = null;
     let actorsOnce: Promise<Actor[] | null> | null = null;
-    return { details: () => (detailsOnce ??= details()), actors: () => (actorsOnce ??= actors()), personal };
+    return { details: () => (detailsOnce ??= details()), actors: () => (actorsOnce ??= actors()), personal: () => (personalOnce ??= personal()), teamReviewOnly };
   }
 }

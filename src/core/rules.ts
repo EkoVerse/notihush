@@ -1,4 +1,4 @@
-import type { Actor, Lookup, MuteAction, Rule, RuleAction, Thread, Verdict } from './types.ts';
+import type { Actor, Lookup, MuteAction, Rule, RuleKind, Thread, Verdict } from './types.ts';
 
 /** Never muted unless a rule names the reason in "include". */
 export const PROTECTED_REASONS: Record<string, string> = {
@@ -29,7 +29,11 @@ function isAllowedToMute(reason: string, rule: Rule): boolean {
   if (!(reason in PROTECTED_REASONS)) return true;
   if (rule.include?.includes(reason)) return true;
   // Focus mode is the user clearly choosing "only reviews and mentions", so assignments go quiet too.
-  return rule.kind === 'focus' && reason === 'assign';
+  if (rule.kind === 'focus') return reason === 'assign';
+  // Nobody waits for a review or an assignment on something that is already closed or merged.
+  if (rule.kind === 'closed') return reason === 'review_requested' || reason === 'assign';
+  // This rule checks by itself that you were not asked by name.
+  return rule.kind === 'team_reviews' && reason === 'review_requested';
 }
 
 function botsMatch(actors: Actor[], rule: Rule): boolean {
@@ -48,6 +52,18 @@ async function matches(rule: Rule, thread: Thread, lookup: Lookup, now: Date): P
       return true;
     case 'team_mentions':
       return thread.reason === 'team_mention';
+    case 'closed': {
+      if (thread.subject.type !== 'PullRequest' && thread.subject.type !== 'Issue') return false;
+      const details = await lookup.details();
+      return details ? details.closed : 'unknown';
+    }
+    case 'team_reviews': {
+      if (thread.subject.type !== 'PullRequest') return false;
+      // The label can say "subscribed" for a review request, so ask for the real reason too.
+      const reason = thread.reason === 'review_requested' ? thread.reason : await lookup.personal();
+      if (reason !== 'review_requested') return reason === 'unknown' ? 'unknown' : false;
+      return (await lookup.teamReviewOnly()) ?? 'unknown';
+    }
     case 'older_than': {
       const age = now.getTime() - Date.parse(thread.updated_at);
       return age > (rule.days ?? Infinity) * 86_400_000;
@@ -82,6 +98,10 @@ export function describeRule(rule: Rule): string {
       return `Pre-release${where}`;
     case 'team_mentions':
       return `Team mention, not you personally${where}`;
+    case 'closed':
+      return `Closed or merged${where}`;
+    case 'team_reviews':
+      return `Review asked of a team, not you personally${where}`;
     case 'repos':
       return `From ${rule.repos?.join(', ')}`;
     case 'older_than':
@@ -91,8 +111,8 @@ export function describeRule(rule: Rule): string {
   }
 }
 
-const needsLookup = (rule: Rule) =>
-  rule.kind === 'bots' || rule.kind === 'drafts' || rule.kind === 'prereleases';
+const LOOKUP_KINDS = new Set<RuleKind>(['bots', 'drafts', 'prereleases', 'closed', 'team_reviews']);
+const needsLookup = (rule: Rule) => LOOKUP_KINDS.has(rule.kind);
 
 /**
  * Decides what happens to one notification.
@@ -117,10 +137,9 @@ export async function decide(
   const keepRules = inScope.filter((r) => r.action === 'keep');
   const muteRules = inScope.filter((r) => r.action !== 'keep' && isAllowedToMute(thread.reason, r));
 
-  if (muteRules.length === 0) {
-    const reason = PROTECTED_REASONS[thread.reason];
-    return keep(reason ? `Kept because ${reason}` : 'No rule matched');
-  }
+  const reason = PROTECTED_REASONS[thread.reason];
+  const noMatch = reason ? `Kept because ${reason}` : 'No rule matched';
+  if (muteRules.length === 0) return keep(noMatch);
 
   let careful = false;
   for (const rule of keepRules) {
@@ -129,42 +148,47 @@ export async function decide(
     if (hit) return keep(`Your "keep" rule: ${describeRule(rule)}`, rule.id);
   }
 
-  let best: Rule | null = null;
-  const strength = (a: RuleAction) => STRENGTH.indexOf(a as MuteAction);
-  // Cheap rules first, so we can skip lookups that cannot change the answer.
-  for (const rule of [...muteRules].sort((a, b) => Number(needsLookup(a)) - Number(needsLookup(b)))) {
-    if (best && strength(best.action) <= strength(rule.action)) continue;
+  // Gentlest first, and cheap rules before the ones that need extra requests.
+  const order = (rule: Rule) => STRENGTH.indexOf(rule.action as MuteAction) * 2 + Number(needsLookup(rule));
+  let blocked: Verdict | null = null;
+  for (const rule of [...muteRules].sort((a, b) => order(a) - order(b))) {
     const hit = await matches(rule, thread, lookup, now);
     if (hit === 'unknown') careful = true;
-    else if (hit) best = rule;
+    if (hit !== true) continue;
+    const verdict = await protect(rule);
+    if (verdict.action !== 'keep') return verdict;
+    blocked ??= verdict;
   }
-  if (!best) return keep(careful ? 'We could not check this one, so we kept it' : 'No rule matched', null, careful);
+  return blocked ?? keep(careful ? 'We could not check this one, so we kept it' : noMatch, null, careful);
 
-  // Releases and workflow runs have no people attached, so there is nothing more to check.
-  const { type } = thread.subject;
-  if (type !== 'Release' && type !== 'CheckSuite' && type !== 'WorkflowRun') {
-    // The label on a thread can say "subscribed" even when you were mentioned or made reviewer as it was
-    // opened. GitHub's own record of why you are involved has the real reason, also for private repositories.
-    const personal = await lookup.personal();
-    if (personal && !isAllowedToMute(personal, best)) return keep(`Kept because ${PROTECTED_REASONS[personal]}`);
+  /** The last look before muting: is somebody waiting for you here after all? */
+  async function protect(rule: Rule): Promise<Verdict> {
+    // Releases and workflow runs have no people attached, so there is nothing more to check.
+    const { type } = thread.subject;
+    if (type !== 'Release' && type !== 'CheckSuite' && type !== 'WorkflowRun') {
+      // The label on a thread can say "subscribed" even when you were mentioned or made reviewer as it was
+      // opened. GitHub's own record of why you are involved has the real reason, also for private repositories.
+      const personal = await lookup.personal();
+      if (personal && !isAllowedToMute(personal, rule)) return keep(`Kept because ${PROTECTED_REASONS[personal]}`);
 
-    // That record keeps only one reason, so look at the thread itself too.
-    const mayHideReview = type !== 'PullRequest' || isAllowedToMute('review_requested', best);
-    const mayHideAssigned = (type !== 'PullRequest' && type !== 'Issue') || isAllowedToMute('assign', best);
-    if (personal === 'unknown' || !(mayHideReview && mayHideAssigned)) {
-      const details = await lookup.details();
-      if (details?.reviewMe && !mayHideReview) return keep('Kept because a review was requested from you');
-      if (details?.assignedMe && !mayHideAssigned) return keep('Kept because it is assigned to you');
-      // No record at all means you only watch the repository, so nobody is waiting for you there.
-      if (!details && personal !== null) {
-        if (personal !== 'team_mention') return keep('You are involved and we could not check how, so we kept it', best.id, true);
-        return { action: 'read', ruleId: best.id, why: `${describeRule(best)}. We could not rule out a review request, so it stays in your inbox`, careful: true };
+      // That record keeps only one reason, so look at the thread itself too.
+      const mayHideReview = type !== 'PullRequest' || isAllowedToMute('review_requested', rule);
+      const mayHideAssigned = (type !== 'PullRequest' && type !== 'Issue') || isAllowedToMute('assign', rule);
+      if (personal === 'unknown' || !(mayHideReview && mayHideAssigned)) {
+        const details = await lookup.details();
+        if (details?.reviewMe && !mayHideReview) return keep('Kept because a review was requested from you');
+        if (details?.assignedMe && !mayHideAssigned) return keep('Kept because it is assigned to you');
+        // No record at all means you only watch the repository, so nobody is waiting for you there.
+        if (!details && personal !== null) {
+          if (personal !== 'team_mention') return keep('You are involved and we could not check how, so we kept it', rule.id, true);
+          return { action: 'read', ruleId: rule.id, why: `${describeRule(rule)}. We could not rule out a review request, so it stays in your inbox`, careful: true };
+        }
       }
     }
+    // GitHub accepts "unsubscribe" for these but ignores it: every release or run is its own thread.
+    if (rule.action === 'unsubscribe' && (thread.subject.type === 'Release' || thread.subject.type === 'CheckSuite')) {
+      return { action: 'read', ruleId: rule.id, why: `${describeRule(rule)}. This kind cannot be unsubscribed, so it was only marked read`, careful };
+    }
+    return { action: rule.action, ruleId: rule.id, why: describeRule(rule), careful };
   }
-  // GitHub accepts "unsubscribe" for these but ignores it: every release or run is its own thread.
-  if (best.action === 'unsubscribe' && (thread.subject.type === 'Release' || thread.subject.type === 'CheckSuite')) {
-    return { action: 'read', ruleId: best.id, why: `${describeRule(best)}. This kind cannot be unsubscribed, so it was only marked read`, careful };
-  }
-  return { action: best.action, ruleId: best.id, why: describeRule(best), careful };
 }

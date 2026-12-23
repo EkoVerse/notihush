@@ -11,6 +11,7 @@ import { PLANS, activeRules, planOf, type Plan } from './plans.ts';
 const MAX_REQUESTS = 16;
 const MAX_PAGES = 2;
 const LOCK_MS = 5 * 60_000;
+const DAY = 86_400_000;
 
 export async function lockUser(env: Env, userId: number): Promise<UserRow | null> {
   const now = nowMs(env);
@@ -86,8 +87,12 @@ async function watchDrafts(env: Env, client: GitHubClient, user: UserRow): Promi
 async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: Rule[]): Promise<void> {
   // Age rules can start to match while nothing changes on GitHub, so they always need the full list.
   const ageRules = rules.filter((r) => r.kind === 'older_than');
+  // Something can be closed or merged without a new notification, so look at everything again once a day.
+  const closedRule = rules.some((r) => r.kind === 'closed');
+  const lookAgain = closedRule && nowMs(env) - (user.full_look_at ?? 0) >= DAY;
+  const full = ageRules.length > 0 || lookAgain;
   const inbox = await client.list({
-    maxPages: MAX_PAGES, before: user.resume_before, ifModifiedSince: user.resume_before || ageRules.length ? null : user.last_modified,
+    maxPages: MAX_PAGES, before: user.resume_before, ifModifiedSince: user.resume_before || full ? null : user.last_modified,
   });
   if (inbox.notModified) return;
   const seen = new Map((await env.DB.prepare('SELECT thread_id, thread_updated_at, seen_at FROM seen_threads WHERE user_id = ?').bind(user.id).all())
@@ -96,7 +101,7 @@ async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: R
   const now = nowMs(env);
   const oldest = inbox.threads.reduce<Thread | null>((min, t) => (!min || t.updated_at < min.updated_at ? t : min), null);
   // When starting from the top, reaching a thread we already know means everything older was checked before.
-  const caughtUp = inbox.fromTop && !ageRules.length && !!oldest && seen.get(oldest.id)?.thread_updated_at === oldest.updated_at;
+  const caughtUp = inbox.fromTop && !full && !!oldest && seen.get(oldest.id)?.thread_updated_at === oldest.updated_at;
   const looked: [string, string][] = [];
   const later: Statement[] = [];
   /** Saves many threads in one go, which is much lighter than one by one. */
@@ -131,8 +136,8 @@ async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: R
   // After finishing the tail of a large inbox, start from the top again.
   user.last_modified = truncated || !inbox.fromTop ? null : inbox.lastModified;
   // Saved together, so the place we reached always matches the threads we looked at.
-  await save([env.DB.prepare('UPDATE users SET resume_before = ?, last_modified = ? WHERE id = ? AND rules_version = ?')
-    .bind(user.resume_before, user.last_modified, user.id, user.rules_version)]);
+  await save([env.DB.prepare('UPDATE users SET resume_before = ?, last_modified = ?, full_look_at = COALESCE(?, full_look_at) WHERE id = ? AND rules_version = ?')
+    .bind(user.resume_before, user.last_modified, lookAgain && !truncated ? now : null, user.id, user.rules_version)]);
 
   async function look() {
     for (const thread of inbox.threads) {
@@ -143,7 +148,8 @@ async function sortInbox(env: Env, client: GitHubClient, user: UserRow, rules: R
           const limit = changed + (r.days ?? Infinity) * 86_400_000;
           return last.seen_at <= limit && now > limit;
         });
-        if (!becameOld) continue;
+        const mayBeClosed = lookAgain && !thread.repository.private && /^(PullRequest|Issue)$/.test(thread.subject.type) && now - last.seen_at >= DAY;
+        if (!becameOld && !mayBeClosed) continue;
       }
       const verdict = await decide(thread, rules, client.lookup(thread, user.login), { now: new Date(now), keepThreads: kept });
       if (verdict.action !== 'keep') {
