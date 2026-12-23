@@ -14,8 +14,10 @@ const KINDS: Record<RuleKind, { label: string; hint: string }> = {
   bots: { label: 'Mute bots', hint: 'When only bots did something, like Dependabot or Renovate' },
   drafts: { label: 'Mute draft pull requests', hint: 'We tell you here when one is ready' },
   prereleases: { label: 'Mute pre-releases', hint: 'Full releases still come through' },
+  closed: { label: 'Mute closed and merged', hint: 'Finished review requests and assignments too. Direct mentions stay' },
   focus: { label: 'Focus mode', hint: 'Only review requests, direct mentions and security alerts' },
   team_mentions: { label: 'Mute team mentions', hint: 'Mentions of you personally stay' },
+  team_reviews: { label: 'Mute team review requests', hint: 'Requests sent to you personally stay' },
   repos: { label: 'Mute repositories', hint: 'Everything from them, except when you are needed' },
   older_than: { label: 'Mute old threads', hint: 'No activity for the number of days you choose' },
 };
@@ -170,7 +172,7 @@ function rulesPanel(title: string, rules: Rule[], team: boolean): HTMLElement {
       },
     }, text, h('button', { className: 'button tight' }, 'Add rule')),
     h('p', { className: 'small soft' }, 'Or write one, like "keep everything from acme/website" or "mute renovate and mark as done".'),
-    h('p', { className: 'small soft' }, 'Private repositories: we ask GitHub only for your notifications, so we can\'t see who posted or what is a draft. Bot, draft and pre-release rules leave private items alone. Other rules keep a private item when you are involved in it.'));
+    h('p', { className: 'small soft' }, 'Private repositories: we ask GitHub only for your notifications, so we can\'t see who posted or what is a draft or closed. Bot, draft, pre-release, closed and team review rules leave private items alone. Other rules keep a private item when you are involved in it.'));
 }
 
 function itemRow(item: Item): HTMLElement {

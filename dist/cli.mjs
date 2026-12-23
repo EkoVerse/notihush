@@ -7396,7 +7396,9 @@ function repoMatches(fullName, pattern) {
 function isAllowedToMute(reason, rule) {
   if (!(reason in PROTECTED_REASONS)) return true;
   if (rule.include?.includes(reason)) return true;
-  return rule.kind === "focus" && reason === "assign";
+  if (rule.kind === "focus") return reason === "assign";
+  if (rule.kind === "closed") return reason === "review_requested" || reason === "assign";
+  return rule.kind === "team_reviews" && reason === "review_requested";
 }
 function botsMatch(actors, rule) {
   if (actors.length === 0) return false;
@@ -7411,6 +7413,17 @@ async function matches(rule, thread, lookup, now) {
       return true;
     case "team_mentions":
       return thread.reason === "team_mention";
+    case "closed": {
+      if (thread.subject.type !== "PullRequest" && thread.subject.type !== "Issue") return false;
+      const details = await lookup.details();
+      return details ? details.closed : "unknown";
+    }
+    case "team_reviews": {
+      if (thread.subject.type !== "PullRequest") return false;
+      const reason = thread.reason === "review_requested" ? thread.reason : await lookup.personal();
+      if (reason !== "review_requested") return reason === "unknown" ? "unknown" : false;
+      return await lookup.teamReviewOnly() ?? "unknown";
+    }
     case "older_than": {
       const age = now.getTime() - Date.parse(thread.updated_at);
       return age > (rule.days ?? Infinity) * 864e5;
@@ -7443,6 +7456,10 @@ function describeRule(rule) {
       return `Pre-release${where}`;
     case "team_mentions":
       return `Team mention, not you personally${where}`;
+    case "closed":
+      return `Closed or merged${where}`;
+    case "team_reviews":
+      return `Review asked of a team, not you personally${where}`;
     case "repos":
       return `From ${rule.repos?.join(", ")}`;
     case "older_than":
@@ -7451,7 +7468,8 @@ function describeRule(rule) {
       return `Focus mode: only reviews and mentions${where}`;
   }
 }
-var needsLookup = (rule) => rule.kind === "bots" || rule.kind === "drafts" || rule.kind === "prereleases";
+var LOOKUP_KINDS = /* @__PURE__ */ new Set(["bots", "drafts", "prereleases", "closed", "team_reviews"]);
+var needsLookup = (rule) => LOOKUP_KINDS.has(rule.kind);
 async function decide(thread, rules, lookup, options = {}) {
   const now = options.now ?? /* @__PURE__ */ new Date();
   const keep = (why, ruleId = null, careful2 = false) => ({
@@ -7466,45 +7484,48 @@ async function decide(thread, rules, lookup, options = {}) {
   );
   const keepRules = inScope.filter((r) => r.action === "keep");
   const muteRules = inScope.filter((r) => r.action !== "keep" && isAllowedToMute(thread.reason, r));
-  if (muteRules.length === 0) {
-    const reason = PROTECTED_REASONS[thread.reason];
-    return keep(reason ? `Kept because ${reason}` : "No rule matched");
-  }
+  const reason = PROTECTED_REASONS[thread.reason];
+  const noMatch = reason ? `Kept because ${reason}` : "No rule matched";
+  if (muteRules.length === 0) return keep(noMatch);
   let careful = false;
   for (const rule of keepRules) {
     const hit = await matches(rule, thread, lookup, now);
     if (hit === "unknown") return keep('A "keep" rule could not be checked, so we kept it', rule.id, true);
     if (hit) return keep(`Your "keep" rule: ${describeRule(rule)}`, rule.id);
   }
-  let best = null;
-  const strength = (a) => STRENGTH.indexOf(a);
-  for (const rule of [...muteRules].sort((a, b) => Number(needsLookup(a)) - Number(needsLookup(b)))) {
-    if (best && strength(best.action) <= strength(rule.action)) continue;
+  const order = (rule) => STRENGTH.indexOf(rule.action) * 2 + Number(needsLookup(rule));
+  let blocked = null;
+  for (const rule of [...muteRules].sort((a, b) => order(a) - order(b))) {
     const hit = await matches(rule, thread, lookup, now);
     if (hit === "unknown") careful = true;
-    else if (hit) best = rule;
+    if (hit !== true) continue;
+    const verdict = await protect(rule);
+    if (verdict.action !== "keep") return verdict;
+    blocked ??= verdict;
   }
-  if (!best) return keep(careful ? "We could not check this one, so we kept it" : "No rule matched", null, careful);
-  const { type } = thread.subject;
-  if (type !== "Release" && type !== "CheckSuite" && type !== "WorkflowRun") {
-    const personal = await lookup.personal();
-    if (personal && !isAllowedToMute(personal, best)) return keep(`Kept because ${PROTECTED_REASONS[personal]}`);
-    const mayHideReview = type !== "PullRequest" || isAllowedToMute("review_requested", best);
-    const mayHideAssigned = type !== "PullRequest" && type !== "Issue" || isAllowedToMute("assign", best);
-    if (personal === "unknown" || !(mayHideReview && mayHideAssigned)) {
-      const details = await lookup.details();
-      if (details?.reviewMe && !mayHideReview) return keep("Kept because a review was requested from you");
-      if (details?.assignedMe && !mayHideAssigned) return keep("Kept because it is assigned to you");
-      if (!details && personal !== null) {
-        if (personal !== "team_mention") return keep("You are involved and we could not check how, so we kept it", best.id, true);
-        return { action: "read", ruleId: best.id, why: `${describeRule(best)}. We could not rule out a review request, so it stays in your inbox`, careful: true };
+  return blocked ?? keep(careful ? "We could not check this one, so we kept it" : noMatch, null, careful);
+  async function protect(rule) {
+    const { type } = thread.subject;
+    if (type !== "Release" && type !== "CheckSuite" && type !== "WorkflowRun") {
+      const personal = await lookup.personal();
+      if (personal && !isAllowedToMute(personal, rule)) return keep(`Kept because ${PROTECTED_REASONS[personal]}`);
+      const mayHideReview = type !== "PullRequest" || isAllowedToMute("review_requested", rule);
+      const mayHideAssigned = type !== "PullRequest" && type !== "Issue" || isAllowedToMute("assign", rule);
+      if (personal === "unknown" || !(mayHideReview && mayHideAssigned)) {
+        const details = await lookup.details();
+        if (details?.reviewMe && !mayHideReview) return keep("Kept because a review was requested from you");
+        if (details?.assignedMe && !mayHideAssigned) return keep("Kept because it is assigned to you");
+        if (!details && personal !== null) {
+          if (personal !== "team_mention") return keep("You are involved and we could not check how, so we kept it", rule.id, true);
+          return { action: "read", ruleId: rule.id, why: `${describeRule(rule)}. We could not rule out a review request, so it stays in your inbox`, careful: true };
+        }
       }
     }
+    if (rule.action === "unsubscribe" && (thread.subject.type === "Release" || thread.subject.type === "CheckSuite")) {
+      return { action: "read", ruleId: rule.id, why: `${describeRule(rule)}. This kind cannot be unsubscribed, so it was only marked read`, careful };
+    }
+    return { action: rule.action, ruleId: rule.id, why: describeRule(rule), careful };
   }
-  if (best.action === "unsubscribe" && (thread.subject.type === "Release" || thread.subject.type === "CheckSuite")) {
-    return { action: "read", ruleId: best.id, why: `${describeRule(best)}. This kind cannot be unsubscribed, so it was only marked read`, careful };
-  }
-  return { action: best.action, ruleId: best.id, why: describeRule(best), careful };
 }
 
 // src/core/config.ts
@@ -7515,7 +7536,7 @@ var RuleError = class extends Error {
   }
 };
 var ACTIONS = ["keep", "read", "done", "unsubscribe"];
-var KINDS = ["bots", "drafts", "prereleases", "team_mentions", "repos", "older_than", "focus"];
+var KINDS = ["bots", "drafts", "prereleases", "closed", "team_mentions", "team_reviews", "repos", "older_than", "focus"];
 var REPO = /^[a-z0-9_.*-]+(\/[a-z0-9_.*-]+)?$/i;
 var BOT = /^@?(app\/)?[a-z0-9_-]+(\[bot\])?$/i;
 function textList(value, label, where, pattern) {
@@ -7622,6 +7643,15 @@ function parseSentence(sentence) {
   if (take(/ (draft (pull requests?|prs?)|drafts)( until (they're|they are|it's) ready( for review)?)?(?= )/)) set("drafts");
   if (take(/ (pre-?releases?|beta releases?)(?= )/)) set("prereleases");
   if (take(/ team[- ]mentions?(?= )/)) set("team_mentions");
+  if (take(/ (team[- ]review requests?|team[- ]reviews?|(review requests?|reviews) (to|for) (my |a |the |whole |entire )*teams?)(?= )/)) set("team_reviews");
+  const ended = take(/ (closed|merged)( (and|or) (closed|merged))?( (pull requests?|prs?|issues?))?( (and|or) (pull requests?|prs?|issues?))?(?= )/)?.[0];
+  if (ended) {
+    const pulls = / (pull requests?|prs?)(?= |$)/.test(ended);
+    if (!ended.includes("closed") || !ended.includes("merged") || pulls !== ended.includes("issue")) {
+      throw new RuleError('This rule covers closed issues and closed or merged pull requests together. Write it as "mute closed and merged".');
+    }
+    set("closed");
+  }
   const bots = [];
   for (let m; m = take(/ (,|and|or|from|by)? ?([a-z0-9-]+\[bot\]|dependabot|renovate|github-actions|codecov|snyk|mergify|sonarcloud|vercel|netlify|coderabbitai|copilot)(?= )/); ) bots.push(m[2]);
   if (bots.length) {
@@ -7860,6 +7890,7 @@ var GitHubClient = class {
       return {
         draft: s.draft === true && s.state !== "closed",
         prerelease: s.prerelease === true,
+        closed: s.state === "closed",
         reviewMe: (s.requested_reviewers ?? []).some(isMe),
         assignedMe: (s.assignees ?? []).some(isMe)
       };
@@ -7894,9 +7925,20 @@ var GitHubClient = class {
       if (res.status === 404) return null;
       return res.ok ? (await res.json()).reason ?? "unknown" : "unknown";
     };
+    const teamReviewOnly = async () => {
+      const s = await getSubject();
+      if (!s) return null;
+      if ((s.requested_reviewers ?? []).some(isMe) || isMe(s.user)) return false;
+      const history = await this.peek(`${url.replace(/\/pulls\/(\d+)$/, "/issues/$1")}/timeline?per_page=100`);
+      if (!history || history.length >= 100) return null;
+      const asked = history.filter((e) => e.event === "review_requested");
+      const involved = asked.some((e) => isMe(e.requested_reviewer)) || history.some((e) => (e.event === "reviewed" || e.event === "commented") && isMe(e.user ?? e.actor));
+      return !involved && asked.some((e) => e.requested_team);
+    };
+    let personalOnce = null;
     let detailsOnce = null;
     let actorsOnce = null;
-    return { details: () => detailsOnce ??= details(), actors: () => actorsOnce ??= actors(), personal };
+    return { details: () => detailsOnce ??= details(), actors: () => actorsOnce ??= actors(), personal: () => personalOnce ??= personal(), teamReviewOnly };
   }
 };
 

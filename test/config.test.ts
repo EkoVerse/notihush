@@ -13,6 +13,12 @@ const good: [string, Record<string, unknown>][] = [
   ['mute drafts and mark as done', { kind: 'drafts', action: 'done' }],
   ['mute pre-releases', { kind: 'prereleases', action: 'read' }],
   ['mute team mentions', { kind: 'team_mentions', action: 'read' }],
+  ['mute closed and merged', { kind: 'closed', action: 'read' }],
+  ['mute merged and closed pull requests and issues in acme/website', { kind: 'closed', repos: ['acme/website'], action: 'read' }],
+  ['mark closed or merged as done', null as never],
+  ['mark as done closed and merged issues and PRs', { kind: 'closed', action: 'done' }],
+  ['mute team review requests', { kind: 'team_reviews', action: 'read' }],
+  ['mute review requests to my team', { kind: 'team_reviews', action: 'read' }],
   ['mute everything from acme/website', { kind: 'repos', repos: ['acme/website'], action: 'read' }],
   ['mute everything from acme/* except when I\'m mentioned or asked to review', { kind: 'repos', repos: ['acme/*'], action: 'read' }],
   ['mute everything from acme/website and acme/api', { kind: 'repos', repos: ['acme/website', 'acme/api'], action: 'read' }],
@@ -36,7 +42,8 @@ test('unclear sentences are refused, never guessed', () => {
   for (const sentence of [
     '', 'mute', 'mute everything', 'bots', 'mute the weather', 'mute bots on tuesdays',
     'mute all bots except dependabot', 'mute everything from acme/* but not acme/website',
-    'mute bots and drafts', 'keep and mute bots', 'mark as done and unsubscribe from acme/website',
+    'mute merged pull requests', 'mute closed issues', 'mute closed and merged pull requests', 'mute closed and merged bots',
+    'mute review requests', 'mute team reviews and team mentions', 'mute bots and drafts', 'keep and mute bots', 'mark as done and unsubscribe from acme/website',
     'unsubscribe from drafts', 'mute older than 0 days', 'mute bots without comments', 'x'.repeat(400),
   ]) {
     assert.throws(() => parseSentence(sentence), RuleError, sentence.slice(0, 60));

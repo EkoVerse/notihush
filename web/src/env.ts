@@ -46,6 +46,7 @@ export interface UserRow {
   last_modified: string | null;
   resume_before: string | null;
   last_check_at: number | null;
+  full_look_at: number | null;
   next_check_at: number;
   locked_until: number;
   created_at: number;

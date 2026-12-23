@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -143,4 +144,10 @@ test('action: fails on a bad login, only warns on a rate limit', async (t) => {
   gh.intercept = () => new Response('{}', { status: 401 });
   assert.equal(await start(TOKEN), 1);
   assert.match(lines.at(-1)!, /^::error::GitHub no longer accepts/);
+});
+
+test('installing from GitHub stays small: no script name makes npm download the development tools', () => {
+  // npm fetches every development tool first when a GitHub package has one of these scripts.
+  const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const name of ['build', 'install', 'preinstall', 'postinstall', 'prepack', 'prepare']) assert.equal(scripts[name], undefined, name);
 });

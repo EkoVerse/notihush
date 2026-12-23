@@ -11,8 +11,8 @@ export interface Plan {
   historyDays: number;
 }
 
-const BASIC: RuleKind[] = ['bots', 'drafts', 'prereleases', 'focus'];
-const ALL: RuleKind[] = [...BASIC, 'team_mentions', 'repos', 'older_than'];
+const BASIC: RuleKind[] = ['bots', 'drafts', 'prereleases', 'closed', 'focus'];
+const ALL: RuleKind[] = [...BASIC, 'team_mentions', 'team_reviews', 'repos', 'older_than'];
 
 export const PLANS: Record<Plan['id'], Plan> = {
   free: { id: 'free', name: 'Free', maxRules: 3, kinds: BASIC, checkMinutes: 30, historyDays: 7 },
@@ -23,7 +23,7 @@ export const planOf = (id: string): Plan => PLANS[id as Plan['id']] ?? PLANS.fre
 
 const KIND_NAMES: Record<RuleKind, string> = {
   bots: 'bot', drafts: 'draft', prereleases: 'pre-release', focus: 'focus mode',
-  team_mentions: 'team mention', repos: 'repository', older_than: 'age',
+  closed: 'closed and merged', team_mentions: 'team mention', team_reviews: 'team review request', repos: 'repository', older_than: 'age',
 };
 
 /** Refuses rules the plan does not cover, when the user saves them. */
