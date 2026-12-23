@@ -23,7 +23,7 @@
   "observability": { "enabled": true },
   "vars": {
     "SITE_URL": "https://notihush.ekoverse.in",
-    "GITHUB_CLIENT_ID": ""
+    "GITHUB_CLIENT_ID": "Ov23liYTpIlxdxTB45qg"
   }
   // Secrets (never written here): GITHUB_CLIENT_SECRET, TOKEN_KEY
 }
