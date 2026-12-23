@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
+  "routes": [{ "pattern": "notihush.ekoverse.in", "custom_domain": true }],
   "assets": {
     "directory": "public",
     "binding": "ASSETS",
@@ -12,7 +13,7 @@
     "run_worker_first": ["/api/*", "/auth/*", "/hooks/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "notihush", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "notihush", "database_id": "db046112-c6d1-4302-a0fd-27c919a48633", "migrations_dir": "migrations" }
   ],
   "queues": {
     "producers": [{ "binding": "CHECKS", "queue": "notihush-checks" }],
