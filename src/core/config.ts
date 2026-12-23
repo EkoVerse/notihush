@@ -10,7 +10,7 @@ export class RuleError extends Error {
 }
 
 const ACTIONS: RuleAction[] = ['keep', 'read', 'done', 'unsubscribe'];
-const KINDS: RuleKind[] = ['bots', 'drafts', 'prereleases', 'team_mentions', 'repos', 'older_than', 'focus'];
+const KINDS: RuleKind[] = ['bots', 'drafts', 'prereleases', 'closed', 'team_mentions', 'team_reviews', 'repos', 'older_than', 'focus'];
 const REPO = /^[a-z0-9_.*-]+(\/[a-z0-9_.*-]+)?$/i;
 const BOT = /^@?(app\/)?[a-z0-9_-]+(\[bot\])?$/i;
 
@@ -131,6 +131,15 @@ export function parseSentence(sentence: string): Omit<Rule, 'id'> {
   if (take(/ (draft (pull requests?|prs?)|drafts)( until (they're|they are|it's) ready( for review)?)?(?= )/)) set('drafts');
   if (take(/ (pre-?releases?|beta releases?)(?= )/)) set('prereleases');
   if (take(/ team[- ]mentions?(?= )/)) set('team_mentions');
+  if (take(/ (team[- ]review requests?|team[- ]reviews?|(review requests?|reviews) (to|for) (my |a |the |whole |entire )*teams?)(?= )/)) set('team_reviews');
+  const ended = take(/ (closed|merged)( (and|or) (closed|merged))?( (pull requests?|prs?|issues?))?( (and|or) (pull requests?|prs?|issues?))?(?= )/)?.[0];
+  if (ended) {
+    const pulls = / (pull requests?|prs?)(?= |$)/.test(ended);
+    if (!ended.includes('closed') || !ended.includes('merged') || pulls !== ended.includes('issue')) {
+      throw new RuleError('This rule covers closed issues and closed or merged pull requests together. Write it as "mute closed and merged".');
+    }
+    set('closed');
+  }
 
   const bots: string[] = [];
   for (let m; (m = take(/ (,|and|or|from|by)? ?([a-z0-9-]+\[bot\]|dependabot|renovate|github-actions|codecov|snyk|mergify|sonarcloud|vercel|netlify|coderabbitai|copilot)(?= )/)); ) bots.push(m[2]!);

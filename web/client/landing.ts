@@ -24,6 +24,7 @@ const inbox: Sample[] = [
   sample('v4.0.0-beta.6', 'tools/bundler', 'Release', 'subscribed', 0.6, 'jo', { prerelease: true }),
   sample('Update dependency eslint to v10', 'acme/api', 'PullRequest', 'subscribed', 0.8, 'renovate[bot]'),
   sample('Office move: new desk plan', 'acme/everyone', 'Issue', 'team_mention', 1, 'sam'),
+  sample('Remove the old banner', 'acme/website', 'PullRequest', 'subscribed', 1.5, 'lena', { closed: true }),
   sample('v3.9.2', 'tools/bundler', 'Release', 'subscribed', 2, 'jo'),
   sample('Bump actions/checkout from 5 to 6', 'acme/api', 'PullRequest', 'review_requested', 2.5, 'dependabot[bot]', { reviewMe: true }),
   sample('Discuss: rename the utils folder', 'acme/api', 'Issue', 'subscribed', 45, 'noor'),
@@ -32,6 +33,7 @@ const rules: (Rule & { label: string })[] = [
   { id: 'bots', kind: 'bots', action: 'read', enabled: true, label: 'Mute bots' },
   { id: 'drafts', kind: 'drafts', action: 'read', enabled: false, label: 'Mute draft pull requests' },
   { id: 'pre', kind: 'prereleases', action: 'read', enabled: false, label: 'Mute pre-releases' },
+  { id: 'closed', kind: 'closed', action: 'read', enabled: false, label: 'Mute closed and merged' },
   { id: 'team', kind: 'team_mentions', action: 'read', enabled: false, label: 'Mute team mentions' },
   { id: 'old', kind: 'older_than', days: 30, action: 'read', enabled: false, label: 'Mute older than 30 days' },
   { id: 'focus', kind: 'focus', action: 'read', enabled: false, label: 'Focus mode' },
@@ -43,9 +45,10 @@ async function draw() {
   let left = 0;
   const rows = await Promise.all(inbox.map(async ({ thread, details, actors }) => {
     const verdict = await decide(thread, rules, {
-      details: async () => ({ draft: false, prerelease: false, reviewMe: false, assignedMe: false, ...details }),
+      details: async () => ({ draft: false, prerelease: false, closed: false, reviewMe: false, assignedMe: false, ...details }),
       actors: async () => actors,
       personal: async () => null,
+      teamReviewOnly: async () => false,
     }, { now });
     const quiet = verdict.action !== 'keep';
     if (!quiet) left++;

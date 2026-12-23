@@ -15,7 +15,7 @@ const MINUTE = 60_000;
 function database(): Database & { raw: DatabaseSync } {
   const raw = new DatabaseSync(':memory:');
   raw.exec('PRAGMA foreign_keys = ON');
-  raw.exec(readFileSync(new URL('../web/migrations/0001_start.sql', import.meta.url), 'utf8'));
+  for (const file of ['0001_start.sql', '0002_full_look.sql']) raw.exec(readFileSync(new URL(`../web/migrations/${file}`, import.meta.url), 'utf8'));
   const prepare = (sql: string, values: any[] = []): Statement => ({
     bind: (...next: unknown[]) => prepare(sql, next as any[]),
     first: async () => (raw.prepare(sql).get(...values) ?? null) as any,
@@ -322,6 +322,46 @@ test('age rule: a notification that becomes old later is muted then, without any
   await checkUser(s.env, 1);
   assert.equal(s.gh.threads.get(t.id)!.unread, false);
   assert.equal((await s.call('GET', '/api/events')).events.length, 1);
+});
+
+test('closed rule: something merged later without a new notification is found within a day, cheaply', async () => {
+  const s = await ready([{ kind: 'closed', action: 'read' }], { plan: 'free' });
+  const t = s.gh.add(thread({ updated_at: daysAgo(2) }), { user: human() });
+  const run = async () => { const from = s.gh.log.length; await checkUser(s.env, 1); return s.gh.log.length - from; };
+  await run();
+  assert.equal(s.gh.threads.get(t.id)!.unread, true);
+  s.gh.pages.set(t.subject.url!, { ...(s.gh.pages.get(t.subject.url!) as object), state: 'closed', merged: true });
+  s.clock.now += 60 * MINUTE;
+  assert.equal(await run(), 1, 'normal checks stay cheap');
+  s.clock.now += 86_400_000;
+  await run();
+  assert.equal(s.gh.threads.get(t.id)!.unread, false);
+});
+
+test('closed rule: the daily look finishes a huge inbox in small steps', async () => {
+  const s = await ready([{ kind: 'closed', action: 'read' }], { plan: 'free' });
+  const all = Array.from({ length: 150 }, (_, i) => s.gh.add(thread({ updated_at: new Date(NOW.getTime() - 86_400_000 - i * 1000).toISOString() }), { user: human() }));
+  const runs = async () => {
+    let most = 0;
+    s.queue.push(1);
+    for (let n = 0; s.queue.length; n++) {
+      assert.ok(n < 100, 'must not loop forever');
+      s.queue.shift();
+      const before = s.gh.log.length;
+      await worker.queue({ messages: [{ body: { userId: 1 }, ack() {}, retry() {} }] }, s.env);
+      most = Math.max(most, s.gh.log.length - before);
+    }
+    return most;
+  };
+  assert.ok((await runs()) <= 16);
+  for (const t of all) s.gh.pages.set(t.subject.url!, { ...(s.gh.pages.get(t.subject.url!) as object), state: 'closed' });
+  s.clock.now += 86_400_000 + 60 * MINUTE;
+  assert.ok((await runs()) <= 16);
+  assert.equal([...s.gh.threads.values()].filter((t) => t.unread).length, 0);
+  s.gh.log.length = 0;
+  s.clock.now += 60 * MINUTE;
+  await runs();
+  assert.equal(s.gh.log.length, 1, 'the daily look is over');
 });
 
 test('two checks at once: only one runs', async () => {

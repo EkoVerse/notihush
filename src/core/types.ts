@@ -6,7 +6,9 @@ export type RuleKind =
   | 'bots'
   | 'drafts'
   | 'prereleases'
+  | 'closed'
   | 'team_mentions'
+  | 'team_reviews'
   | 'repos'
   | 'older_than'
   | 'focus';
@@ -46,6 +48,8 @@ export interface Actor {
 export interface Details {
   draft: boolean;
   prerelease: boolean;
+  /** A closed or merged pull request, or a closed issue. */
+  closed: boolean;
   /** You are personally asked to review. */
   reviewMe: boolean;
   /** It is assigned to you. */
@@ -59,6 +63,8 @@ export interface Lookup {
   actors(): Promise<Actor[] | null>;
   /** Why GitHub links you personally to this thread. null when you only see it because you watch the repository. */
   personal(): Promise<string | null>;
+  /** A team was asked to review, and you were never asked by name and did not take part. */
+  teamReviewOnly(): Promise<boolean | null>;
 }
 
 export interface Verdict {
