@@ -154,7 +154,8 @@ function rulesPanel(title: string, rules: Rule[], team: boolean): HTMLElement {
         });
       },
     }, text, h('button', { className: 'button tight' }, 'Add rule')),
-    h('p', { className: 'small soft' }, 'Or write one, like "keep everything from acme/website" or "mute renovate and mark as done".'));
+    h('p', { className: 'small soft' }, 'Or write one, like "keep everything from acme/website" or "mute renovate and mark as done".'),
+    h('p', { className: 'small soft' }, 'Private repositories: we ask GitHub only for your notifications, so we can\'t see who posted or what is a draft. Bot, draft and pre-release rules leave private items alone. Other rules mark private issues and pull requests as read, never done.'));
 }
 
 function itemRow(item: Item): HTMLElement {
