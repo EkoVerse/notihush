@@ -9,7 +9,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node build.mjs",
+    "bundle": "node build.mjs",
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "web:dev": "node build.mjs && wrangler dev --config web/wrangler.jsonc"

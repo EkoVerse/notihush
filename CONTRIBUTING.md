@@ -10,7 +10,7 @@ You need Node.js 22.18 or newer.
 npm ci
 npm test
 npm run typecheck
-npm run build     # updates dist/, which must be committed
+npm run bundle    # updates dist/, which must be committed
 ```
 
 ## Where things are
