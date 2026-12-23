@@ -7928,7 +7928,7 @@ var GitHubClient = class {
       if (!history || history.length >= 100) return null;
       const asked = history.filter((e) => e.event === "review_requested");
       const involved = asked.some((e) => isMe(e.requested_reviewer)) || history.some((e) => (e.event === "reviewed" || e.event === "commented") && isMe(e.user ?? e.actor));
-      return !involved && asked.some((e) => e.requested_team);
+      return !involved && asked.some((e) => !e.requested_reviewer);
     };
     let personalOnce = null;
     let detailsOnce = null;
